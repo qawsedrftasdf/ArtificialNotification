@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <title>AI 답변 완료 알림</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <!-- 첫 화면: 장애 카드 + 알림 목록 -->
+  <div id="view-list" class="view">
+    <header class="top">
+      <div class="brands" id="brands">
+        <span class="brand" data-brand="chatgpt" data-vendor="openai" data-page="https://chatgpt.com/" data-letter="G"><img alt=""><b class="count"></b></span>
+        <span class="brand" data-brand="claude" data-vendor="claude" data-page="https://claude.ai/" data-letter="C"><img alt=""><b class="count"></b></span>
+        <span class="brand" data-brand="gemini" data-vendor="google" data-page="https://gemini.google.com/app" data-letter="✦"><img alt=""><b class="count"></b></span>
+      </div>
+      <button type="button" id="open-settings" class="pill-btn" title="설정 열기"><span aria-hidden="true">⚙</span> 설정</button>
+    </header>
+
+    <section id="outages" class="outages" hidden aria-label="서비스 장애"></section>
+
+    <div class="list-head">
+      <h2 id="list-title">확인 안 한 알림</h2>
+      <button type="button" id="clear-pending" class="link" hidden>모두 확인</button>
+    </div>
+    <ul id="pending" class="entries"></ul>
+    <p id="empty" class="empty-note" hidden>확인 안 한 알림이 없어요.<br><span>답변이 끝나면 여기에 쌓여요.</span></p>
+
+    <section id="history-section" hidden>
+      <div class="list-head"><h2>이전 알림</h2></div>
+      <ul id="history" class="entries past"></ul>
+      <p id="history-empty" class="empty-note" hidden>아직 지난 알림이 없어요.</p>
+    </section>
+    <button type="button" id="toggle-history" class="link center">이전 알림 보기</button>
+  </div>
+
+  <!-- 설정 화면 -->
+  <div id="view-settings" class="view" hidden>
+    <header class="settings-head">
+      <button type="button" id="back" class="pill-btn" title="알림 목록으로">← 알림</button>
+      <img id="app-icon" src="icons/icon48.png" alt="" width="22" height="22">
+      <h1>설정</h1>
+      <button type="button" id="open-manual" class="manual-btn" title="설명서.txt 열기">설명서</button>
+    </header>
+
+    <section>
+      <h2>감시할 사이트</h2>
+      <label class="row"><span>ChatGPT</span><input type="checkbox" class="switch" data-key="site_chatgpt"></label>
+      <label class="row"><span>Codex <small class="badge">웹 · 실험적</small><small class="hint">chatgpt.com/codex 클라우드 작업</small></span><input type="checkbox" class="switch" data-key="site_codex"></label>
+      <label class="row"><span>GPT Dots <small class="badge">실험적</small><small class="hint">chatgpt.com/dots 새 메시지</small></span><input type="checkbox" class="switch" data-key="site_dots"></label>
+      <label class="row"><span>Gemini</span><input type="checkbox" class="switch" data-key="site_gemini"></label>
+      <label class="row"><span>Claude 채팅</span><input type="checkbox" class="switch" data-key="site_claude"></label>
+      <label class="row"><span>Claude Code <small class="badge">웹 · 실험적</small></span><input type="checkbox" class="switch" data-key="site_claudecode"></label>
+      <label class="row"><span>Claude Duet <small class="badge">실험적</small><small class="hint">claude.ai/duet 세션 작업 끝</small></span><input type="checkbox" class="switch" data-key="site_duet"></label>
+    </section>
+
+    <section>
+      <h2>서비스 장애 알림 <small class="hint inline">공식 상태 페이지 확인</small></h2>
+      <label class="row"><span>장애 감시 <small class="hint">ChatGPT·Claude 5분, Gemini 10분마다 확인</small></span><input type="checkbox" class="switch" data-key="statusWatch"></label>
+      <label class="row sub status-sub"><span>ChatGPT · Codex · GPT Dots</span><input type="checkbox" class="switch" data-key="status_openai"></label>
+      <label class="row sub status-sub"><span>Claude · Claude Code · Duet</span><input type="checkbox" class="switch" data-key="status_claude"></label>
+      <label class="row sub status-sub"><span>Gemini</span><input type="checkbox" class="switch" data-key="status_google"></label>
+      <label class="row sub status-sub"><span>장애가 생기면 데스크톱 알림 <small class="hint">성능 저하·점검은 목록 카드로만</small></span><input type="checkbox" class="switch" data-key="statusNotify"></label>
+      <label class="row sub status-sub"><span>알렸던 장애가 풀리면 알림</span><input type="checkbox" class="switch" data-key="statusRecovery"></label>
+      <div class="row sub status-sub"><span id="status-checked" class="hint">아직 확인 전</span>
+        <button type="button" id="status-check" class="pill-btn small">지금 확인</button></div>
+    </section>
+
+    <section>
+      <h2>알림 방식</h2>
+      <label class="row"><span>데스크톱 알림</span><input type="checkbox" class="switch" data-key="desktop"></label>
+      <label class="row"><span>알림음</span><input type="checkbox" class="switch" data-key="sound"></label>
+      <div class="row sub" id="preset-row"><span>소리</span>
+        <span class="sound-pick"><select data-key="soundPreset" id="sound-preset"></select>
+        <button type="button" id="sound-preview" class="small-btn" title="들어보기">▶</button></span></div>
+      <p class="sub-hint" id="sound-hint">직접 넣은 소리: <code>sounds</code> 폴더에 소리 파일을 넣으면 파일 이름 그대로 목록에 나와요 (개수 제한 없음)</p>
+      <label class="row sub" id="volume-row"><span>볼륨 <output id="volume-out"></output></span>
+        <input type="range" min="0" max="100" step="5" data-key="volume"></label>
+      <label class="row"><span>탭 제목에 ✅ 표시</span><input type="checkbox" class="switch" data-key="titleFlash"></label>
+      <label class="row"><span>툴바 아이콘으로 표시 <small class="hint">완료는 서비스 아이콘 + ✓, 장애는 + 빨간 ⚠</small></span><input type="checkbox" class="switch" data-key="toolbarIcon"></label>
+      <label class="row sub" id="count-row"><span>✓ 대신 알림 개수 표시 <small class="hint">모든 서비스의 확인 안 한 알림 합계</small></span><input type="checkbox" class="switch" data-key="badgeCount"></label>
+      <label class="row sub" id="rotate-row"><span>전환 간격 <output id="rotate-out"></output></span>
+        <input type="range" min="300" max="3000" step="100" data-key="rotateMs"></label>
+      <label class="row"><span>툴바 아이콘 아래 말풍선 <small class="hint">뜨는 동안 키보드 입력이 말풍선으로 넘어가서 기본 꺼짐</small></span><input type="checkbox" class="switch" data-key="bubble"></label>
+      <div class="row sub" id="bubble-row"><span>표시 시간</span>
+        <span class="sound-pick"><select data-key="bubbleSeconds" data-num="1" id="bubble-seconds">
+          <option value="3">3초</option><option value="5">5초</option><option value="8">8초</option>
+          <option value="15">15초</option><option value="0">닫을 때까지</option></select>
+        <button type="button" id="bubble-preview" class="small-btn" title="말풍선 미리보기">▶</button></span></div>
+    </section>
+
+    <section>
+      <h2>옵션</h2>
+      <label class="row"><span>알림에 답변 앞부분 보여주기</span><input type="checkbox" class="switch" data-key="preview"></label>
+      <label class="row"><span>보고 있는 탭이면 알리지 않기</span><input type="checkbox" class="switch" data-key="onlyWhenAway"></label>
+      <label class="row"><span>작업 중인 탭은 메모리 절약으로 꺼지지 않게 <small class="hint">크롬이 안 본 탭을 꺼 버리면 감지를 못 해서. Dots·Duet 탭은 열려 있는 동안, 그 밖에는 끝나고 2분 뒤 원래대로</small></span><input type="checkbox" class="switch" data-key="keepAlive"></label>
+    </section>
+
+    <button id="test" type="button">테스트 알림 보내기</button>
+    <p id="status" role="status"></p>
+
+    <section>
+      <h2>최근 기록</h2>
+      <ol id="events"><li class="empty">아직 감지된 답변이 없어요.</li></ol>
+    </section>
+
+    <details>
+      <summary>문제 해결</summary>
+      <label class="row"><span>콘솔에 감지 로그 출력</span><input type="checkbox" class="switch" data-key="debug"></label>
+      <button type="button" id="diag" class="link">지금 탭의 진단 정보 복사</button>
+      <textarea id="diag-out" readonly hidden></textarea>
+      <p>알림이 안 뜨면 OS에서 Chrome 알림이 허용돼 있는지 확인하세요.<br>
+        Windows: 설정 › 시스템 › 알림 › Google Chrome (방해 금지/집중 모드도 확인)<br>
+        macOS: 시스템 설정 › 알림 › Google Chrome › 알림 허용</p>
+    </details>
+  </div>
+
+  <script src="sounds.js"></script>
+  <script type="module" src="popup.js"></script>
+</body>
+</html>

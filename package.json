@@ -1,0 +1,15 @@
+{
+  "name": "ai-done-notifier",
+  "version": "3.0.0",
+  "private": true,
+  "description": "AI 답변 완료 알림 (Chrome 확장) — 테스트 도구",
+  "type": "module",
+  "scripts": {
+    "test": "node --test \"test/unit/*.test.mjs\"",
+    "test:e2e": "node --test --test-concurrency=1 \"test/e2e/*.e2e.mjs\"",
+    "zip": "node tools/zip.mjs"
+  },
+  "devDependencies": {
+    "playwright": "^1.63.0"
+  }
+}

@@ -1,0 +1,83 @@
+{
+  "manifest_version": 3,
+  "name": "AI 답변 완료 알림",
+  "short_name": "답변 완료 알림",
+  "version": "3.0.0",
+  "description": "ChatGPT·Codex·GPT Dots·Gemini·Claude·Claude Code·Claude Duet이 답변·작업을 끝내면 알려 주고, 서비스 장애도 상태 페이지에서 확인해 알려 줍니다.",
+  "minimum_chrome_version": "116",
+  "permissions": [
+    "notifications",
+    "storage",
+    "webRequest",
+    "offscreen",
+    "scripting",
+    "alarms",
+    "favicon"
+  ],
+  "host_permissions": [
+    "https://chatgpt.com/*",
+    "https://chat.openai.com/*",
+    "https://gemini.google.com/*",
+    "https://claude.ai/*",
+    "https://a.claude.ai/*",
+    "https://status.openai.com/*",
+    "https://status.claude.com/*",
+    "https://www.google.com/appsstatus/*"
+  ],
+  "background": {
+    "service_worker": "bg/main.js",
+    "type": "module"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://chatgpt.com/*",
+        "https://chat.openai.com/*",
+        "https://gemini.google.com/*",
+        "https://claude.ai/*"
+      ],
+      "js": [
+        "page-hook.js"
+      ],
+      "run_at": "document_start",
+      "world": "MAIN"
+    },
+    {
+      "matches": [
+        "https://chatgpt.com/*",
+        "https://chat.openai.com/*",
+        "https://gemini.google.com/*"
+      ],
+      "js": [
+        "content.js"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://claude.ai/*",
+        "https://a.claude.ai/*"
+      ],
+      "js": [
+        "content.js"
+      ],
+      "run_at": "document_idle",
+      "all_frames": true
+    }
+  ],
+  "action": {
+    "default_title": "AI 답변 완료 알림",
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icons/idle16.png",
+      "32": "icons/idle32.png",
+      "48": "icons/idle48.png"
+    }
+  },
+  "icons": {
+    "16": "icons/icon16.png",
+    "32": "icons/icon32.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  }
+}
