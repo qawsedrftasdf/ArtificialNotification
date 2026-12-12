@@ -4,6 +4,8 @@
  *  - Codex  : 작업 목록·작업 상태 응답에서 작업 id·제목·상태만 (/backend-api/wham/tasks…)
  *  - Gemini : 답변 스트림 요청(StreamGenerate)이 시작·끝나는 때만 (내용은 읽지 않음)
  *  - Duet   : 활동 스트림(/v1/code/channels/<채널>/messages/stream)의 session_activity {working, thread_root_id} 만
+ *  - Dots   : chatgpt.com 소켓(지금은 wss://ws.chatgpt.com/…)이 받는 "응답 중" 신호(calpico-is-responding-heartbeat)의
+ *             켜짐·꺼짐과 방 id 만 (그 신호 이름이 든 프레임만 열어 보고, 메시지 내용이 든 다른 신호는 읽지 않음)
  * 결과는 window.postMessage 로 감시 스크립트(content.js)에 넘긴다. 대화·코드 내용은 넘기지 않는다.
  */
 (() => {
@@ -185,5 +187,44 @@
     if (e.source !== window || e.data?.__aidn !== 'hello') return;
     for (const id of live) post({ __aidn: 'stream', id, phase: 'start' });
     for (const s of duetState.values()) post({ __aidn: 'duet', ...s });
+  });
+})();
+
+/* ---------- GPT Dots: 메시지 소켓의 "응답 중" 신호 ----------
+ * 닷이 답을 쓰는 동안 소켓으로 몇 초마다 "응답 중" 신호가 온다 (typing:false 면 끝).
+ * 위 훅과 따로 설치 표시를 둔다: 확장 업데이트로 다시 넣을 때 위 훅은 건너뛰어도 이 훅은 새로 깔린다.
+ * (업데이트 전에 이미 열린 소켓은 볼 수 없다 → 그동안은 화면 표시로만 판단, 새로고침하면 다시 봄) */
+(() => {
+  if (window.__aidnWs || location.hostname !== 'chatgpt.com' || typeof window.WebSocket !== 'function') return;
+  window.__aidnWs = 1;
+  const HB = 'calpico-is-responding-heartbeat';
+  // 소켓 주소가 바뀌어도 되게 chatgpt.com 계열 소켓은 모두 본다 (신호 이름이 든 프레임만 읽음)
+  const watched = (u) => {
+    try {
+      const x = new URL(String(u), location.href);
+      return (x.protocol === 'wss:' || x.protocol === 'https:') && /(?:^|\.)chatgpt\.com$/.test(x.hostname);
+    } catch { return false; }
+  };
+  const ROOM = /^[\w-]{6,80}$/;
+  function onFrame(e) {
+    const d = e.data;
+    // 문자열 프레임 중 "응답 중" 신호가 든 것만, Dots 화면일 때만 연다 (나머지는 건드리지 않음)
+    if (typeof d !== 'string' || d.length > 262144 || !d.includes(HB) || !/^\/dots(?:\/|$)/.test(location.pathname)) return;
+    let frames;
+    try { frames = JSON.parse(d); } catch { return; }
+    for (const f of Array.isArray(frames) ? frames : [frames]) {
+      const sig = f && f.type === 'message' ? f.payload : null;
+      if (!sig || sig.type !== HB) continue;
+      const room = typeof sig.payload?.room_id === 'string' && ROOM.test(sig.payload.room_id) ? sig.payload.room_id : '';
+      window.postMessage({ __aidn: 'dots-busy', on: sig.payload?.typing !== false, room }, location.origin);
+    }
+  }
+  const Native = window.WebSocket;
+  window.WebSocket = new Proxy(Native, {
+    construct(target, args, newTarget) {
+      const ws = Reflect.construct(target, args, newTarget);
+      try { if (watched(args[0])) ws.addEventListener('message', onFrame); } catch { /* 페이지 동작은 그대로 */ }
+      return ws;
+    },
   });
 })();

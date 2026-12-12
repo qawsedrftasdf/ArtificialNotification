@@ -15,7 +15,7 @@ ChatGPT · Codex · GPT Dots · Gemini · Claude(Claude Code 웹 · Claude Duet 
 | 서버 오류 · 연결 끊김으로 끝난 답변 | ⚠️ 답변 오류 |
 | Claude Code 웹 (열린 세션 · 사이드바의 다른 세션) | ✅ 작업 완료 / 세션 완료 |
 | Codex 웹 클라우드 작업 | ✅ 작업 완료 / ⚠️ 작업 실패 |
-| GPT Dots (`chatgpt.com/dots`) 새 메시지 | 💬 GPT Dots 새 메시지 |
+| GPT Dots (`chatgpt.com/dots`) 일을 마친 답 ("생각 중"·진행 안내는 빼고) | 💬 GPT Dots 새 메시지 |
 | Claude Duet (`claude.ai/duet`) 작업 끝 | ✅ Claude Duet 작업 완료 (스레드마다) |
 | 서비스 장애 (공식 상태 페이지) | ⚠️ 데스크톱 알림 · 툴바 아이콘 빨간 ⚠ · 목록 맨 위 빨간 카드 (마우스를 올리면 자세히, 누르면 상태 페이지) · ✅ 복구됨 |
 
@@ -23,7 +23,7 @@ ChatGPT · Codex · GPT Dots · Gemini · Claude(Claude Code 웹 · Claude Duet 
 
 ## 설치
 
-1. 이 저장소를 받거나(**Code › Download ZIP**) 배포된 `ai-done-notifier-3.0.0.zip` 을 풀어, `ai-done-notifier` 폴더를 지우지 않을 곳에 둡니다.
+1. 이 저장소를 받거나(**Code › Download ZIP**) 배포된 `ai-done-notifier-<버전>.zip` 을 풀어, `ai-done-notifier` 폴더를 지우지 않을 곳에 둡니다.
 2. `chrome://extensions`(엣지는 `edge://extensions`, 웨일은 `whale://extensions`) → 오른쪽 위 **개발자 모드** 켜기 → **압축해제된 확장 프로그램을 로드합니다** → `ai-done-notifier` 폴더 선택
 3. 툴바의 퍼즐 아이콘에서 핀으로 고정하고, 팝업 › 설정 › **테스트 알림 보내기**로 확인합니다.
 
@@ -35,8 +35,8 @@ ChatGPT · Codex · GPT Dots · Gemini · Claude(Claude Code 웹 · Claude Duet 
 ```
 ai-done-notifier/
   manifest.json
-  content.js        각 사이트 화면 감시 (사이트별 어댑터, Dots 새 메시지)
-  page-hook.js      페이지(MAIN world) 안: Gemini 답변 요청, Duet 활동 스트림, Codex 작업 목록
+  content.js        각 사이트 화면 감시 (사이트별 어댑터, Dots 새 메시지 · 일하는 중 판단)
+  page-hook.js      페이지(MAIN world) 안: Gemini 답변 요청, Duet 활동 스트림, Codex 작업 목록, Dots "응답 중" 신호
   popup.*           알림 목록 · 장애 카드 · 설정
   bubble.*          툴바 아이콘 아래 말풍선
   offscreen.*       알림음 재생
@@ -45,7 +45,7 @@ ai-done-notifier/
     main.js         시작점: webRequest · 메시지 · 알람 연결, 설치·업데이트, 설정 옮기기
     detect.js       신호 → 에피소드 → 끝나면 알릴지 판단 (finalize)
     episode.js      에피소드 규칙 (순수 함수)
-    policy.js       알림 문구 · 반복 억제 · 네트워크 오류 분류 (순수 함수)
+    policy.js       알림 문구 · 반복 억제 · 네트워크 오류 분류 · Dots 진행 안내 판단 (순수 함수)
     alert.js        알림 · 말풍선 · 알림음 · 알림 목록
     icon.js         툴바 아이콘 그리기 (✓ · 개수 · ⚠)
     keep.js         작업 중인 탭 autoDiscardable 관리
@@ -66,7 +66,15 @@ docs/superpowers/   v3 설계서 · 구현 계획
 
 - 신호원: `net`(webRequest 로 본 답변 요청), `hook`(page-hook 이 본 Gemini 페이지 안 요청), `dom`(중지 버튼 등 화면),
   `duet`(Duet 활동 스트림의 `session_activity`), 펄스(Gemini 재조회 `hNvQHb`, Dots 새 메시지)
-- 켜진 신호원이 모두 꺼지고 사이트별 대기 시간(ChatGPT 2.5초, Claude 2초, Gemini 5초, Dots·Duet 4초)이 지나면 끝
+- 켜진 신호원이 모두 꺼지고 사이트별 대기 시간(ChatGPT 2.5초, Claude 2초, Gemini 5초, Duet 4초, Dots 8초)이 지나면 끝
+- Dots 는 닷이 "일하는 중"인 동안 `dom` 신호원을 켜 둔다
+  - 확실: page-hook 이 본 소켓 신호 `calpico-is-responding-heartbeat`(하나가 10초 유효, `typing:false` 면 끝, 방마다 따로),
+    `data-visible="true"` 입력 중·작업 중 표시, 마지막 메시지 글자 증가(2.5초)
+  - 짐작(최대 3분): `data-visible` 없이 그려진 입력 중 표시, 목록 끝쪽의 "생각 중" 자리 행(같은 id 로 실제 답이 되면 그 답을 셈)
+  - 소켓 신호 형식은 공개 문서가 없어 [beeper/chatgpt-dots](https://github.com/beeper/chatgpt-dots) 브리지가 쓰는 신호 이름·형식을 참고했다(코드는 가져오지 않음)
+- Dots 에피소드가 끝날 때 마지막 메시지가 진행 안내면 알리지 않는다(기록 `interim`, 결과 메시지가 오면 새 에피소드로 알림).
+  `policy.isDotsInterim`: "~해 볼게요"·"알려 드릴게요"·"~하는 중"·"잠시만요"·"I'll check …"처럼 일을 하겠다는 말만.
+  "그렇게 할게요"·"Let me know …" 같은 답·인사, 끝낸 일을 먼저 말한 메시지, 한국어 120자·영어 160자를 넘는 메시지는 최종으로 본다
 - 멈춘 신호 정리: 화면 신호는 내용 변화 없이 10분(Claude Code·Work 30분), 요청은 20분, 먼저 시작해 90초 넘게 열린 요청은
   새 요청이 끝날 때 정리. Duet 은 끊기면 15초 안에 다시 연결돼야 하고, 6시간 소식이 없으면 알리지 않고 버림
 - 대기는 `setTimeout` + `chrome.alarms` 예비, 상태는 `storage.session` 에 두어 서비스 워커가 다시 켜져도 이어서 처리
@@ -108,9 +116,16 @@ npm run test:e2e                 # 종단 테스트 (실제 Chromium, 헤드리�
 - 대화·답변을 밖으로 보내지 않습니다. 밖으로 나가는 요청은 장애 감시를 켰을 때 공개 상태 페이지 세 곳을 읽는 것뿐입니다.
 - 답변·메시지 앞부분은 알림 미리보기를 만들 때 탭 안에서 읽어 알림과 목록에만 씁니다(설정 "알림에 답변 앞부분 보여주기"를 끄면 표시하지 않음).
 - 네트워크 감지는 주소·시간·결과 상태만 보고(요청·응답 본문은 읽지 않음), Duet 은 채널·스레드 id 와 작업 중 여부만, Codex 는 작업 id·이름·상태만 읽습니다.
+- Dots 는 페이지의 chatgpt.com 소켓 프레임 중 `calpico-is-responding-heartbeat` 이름이 든 것만 열어 켜짐·꺼짐과 방 id 를 읽고(방 id 는 탭 밖으로 보내지 않음),
+  진행 안내인지 판단하려고 마지막 메시지 끝 160자를 확장 안에서만 씁니다.
 - 알림 목록은 `storage.session`(브라우저를 닫으면 지워짐)에, 설정은 `storage.sync` 에, 장애 상태는 `storage.local` 에 둡니다.
 
 ## 변경 기록
+
+### 3.0.1
+- GPT Dots: "생각 중…" 표시와 진행 안내("~해 볼게요", "~하는 중", "I'll check …")에는 알리지 않고 일을 마친 마지막 답만 알림.
+  메시지 소켓의 "응답 중" 신호 · "생각 중" 자리 행 · 글자 증가를 함께 보고, 응답이 멈춘 뒤 마지막 메시지가 진행 안내면 결과를 기다림
+- Dots 대기 시간 4초 → 8초, Dots 진단 정보에 소켓 신호 수 · 마지막 행 구조(내용 없이) 추가
 
 ### 3.0.0
 - 감지 엔진을 에피소드 방식으로 다시 작성: 알림 id 재사용(두 번째 알림부터 화면에 안 뜨고 알림 센터로만 감), 짧은 답변 버림,

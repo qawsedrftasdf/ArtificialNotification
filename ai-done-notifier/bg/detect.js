@@ -4,7 +4,7 @@
  */
 import { siteOfPage, siteOfStream, isGeminiPulse, sessionIdOf, brandOf, SITE_NAME } from '../shared/sites.js';
 import { apply, sweep, isDue, nextCheck, isActive, hold, expireAt, isExpired } from './episode.js';
-import { shouldFollowupQuiet, isCcRepeat, turnReliable, flashText, netError } from './policy.js';
+import { shouldFollowupQuiet, isCcRepeat, turnReliable, flashText, netError, isDotsInterim } from './policy.js';
 import {
   serial, getSettings, getTimings, loadTab, saveTab, allTabStates, logEvent, addPending, claimRecent, dlog,
 } from './store.js';
@@ -291,6 +291,8 @@ async function finalize(tabId, ekey, ep) {
   const now = Date.now();
 
   if (site === 'dots' && !ep.newMsgs) return logEvent({ ...base, kind: 'no-message' });
+  // Dots 가 "생각 중"·"~해 볼게요" 같은 중간 안내만 남기고 멈춘 것 → 알리지 않음 (결과 메시지가 오면 그때 알림)
+  if (site === 'dots' && isDotsInterim(info)) return logEvent({ ...base, kind: 'interim' });
 
   const ccKey = site === 'claudecode' ? `cc:${sessionIdOf(view.url) || `tab${tabId}`}` : '';
   if (cfg.onlyWhenAway && view.looking) {

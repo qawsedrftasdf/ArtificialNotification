@@ -1,7 +1,7 @@
 /* GPT Dots·Claude Duet e2e: 메신저형 화면의 새 메시지, Duet 작업의 끝 */
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { startServer, launch, waitFor, waitNotified, notified, ofKind, sleep } from './harness.mjs';
+import { startServer, launch, waitFor, waitNotified, notified, ofKind, sleep, FAST } from './harness.mjs';
 
 let srv;
 before(async () => { srv = await startServer(); });
@@ -101,6 +101,161 @@ test('dots: 시간 차를 두고 온 메시지는 매번 알린다 (한두 번 �
     }
     const ns = notified(await h.events(), 'dots');
     assert.equal(new Set(ns.map((n) => n.nid)).size, 3, '알림 id 는 매번 달라야 함');
+  });
+});
+
+// 메시지 소켓으로 닷의 "응답 중" 신호를 보낸다 (실제 형식: calpico-chatgpt-messaging 주제의 calpico-is-responding-heartbeat)
+const heartbeat = (typing = true) => srv.wsSend([{
+  type: 'message',
+  topic_id: 'calpico-chatgpt-messaging',
+  payload: {
+    type: 'calpico-is-responding-heartbeat',
+    payload: { room_id: 'room_test', typing, timestamp: Date.now() / 1000, source: { role: 'user', account_user_id: 'user-dot' } },
+  },
+}]);
+const dotsDiag = (h) => h.eval(async () => {
+  const [t] = await chrome.tabs.query({ url: 'https://chatgpt.com/dots/*' });
+  const [r] = await chrome.scripting.executeScript({ target: { tabId: t.id }, func: () => window.__aiDoneNotifier?.diag?.().messenger });
+  return r?.result;
+});
+// 닷이 몇 초 넘게 "일하는 중"인 테스트용: content.js 는 일하는 중일 때 30초마다 "아직 진행 중"을 보내므로,
+// 실제 설정(멈춘 표시 정리 10분)처럼 정리 시간이 그 간격보다 길어야 한다 (FAST 의 4초면 테스트 안에서만 버려짐)
+const BUSY_TIMINGS = { ...FAST, domStale: { ...FAST.domStale, default: 60_000 } };
+async function openDotsWithSocket(h) {
+  const page = await openDots(h);
+  await waitFor(() => page.evaluate(() => window.__wsOpen === true), { message: '메시지 소켓 연결' });
+  return page;
+}
+
+test('dots: "생각 중" 표시와 응답 중에 온 중간 메시지는 알리지 않고, 일을 마친 마지막 답만 한 번 알린다', async () => {
+  await withBrowser({ timings: BUSY_TIMINGS }, async (h) => {
+    const page = await openDotsWithSocket(h);
+    heartbeat();
+    await page.evaluate(() => window.__t.thinking(true));
+    await sleep(1200);
+    heartbeat();
+    await page.evaluate(() => { window.__t.thinking(false); window.__t.add({ text: '결제 폼이 멈추는 원인을 찾았어요.' }); });
+    for (let i = 0; i < 4; i++) { await sleep(1000); heartbeat(); }
+    assert.equal(notified(await h.events(), 'dots').length, 0, '응답 중에 온 메시지·생각 중 표시는 알리지 않음');
+    assert.ok((await dotsDiag(h)).socketBeats >= 5, '응답 중 신호를 받아야 함');
+
+    await page.evaluate(() => window.__t.add({ text: '고쳤고 모바일·데스크톱에서 테스트도 마쳤어요. 검토해 주세요.' }));
+    heartbeat(false);
+    await waitNotified(h, 'dots');
+    assert.equal((await h.pending())[0].preview, '고쳤고 모바일·데스크톱에서 테스트도 마쳤어요. 검토해 주세요.');
+    await sleep(2000);
+    assert.equal(notified(await h.events(), 'dots').length, 1, '마지막 답 한 번만');
+  });
+});
+
+test('dots: 응답 중 신호가 끝 신호 없이 끊기면 10초 뒤 끝난 것으로 보고 알린다', async () => {
+  await withBrowser({ timings: BUSY_TIMINGS }, async (h) => {
+    const page = await openDotsWithSocket(h);
+    heartbeat();
+    await sleep(500);
+    await page.evaluate(() => window.__t.add({ text: '세 곳을 비교했어요. A 장소가 가장 저렴해요.' }));
+    await sleep(5000);
+    assert.equal(notified(await h.events(), 'dots').length, 0, '마지막 신호 뒤 10초 동안은 아직 응답 중');
+    await waitNotified(h, 'dots', 1, 15_000);
+    assert.equal((await h.pending())[0].preview, '세 곳을 비교했어요. A 장소가 가장 저렴해요.');
+  });
+});
+
+test('dots: "~해 볼게요" 같은 진행 안내만 남기고 멈추면 알리지 않고, 나중에 결과가 오면 알린다', async () => {
+  await withBrowser({}, async (h) => {
+    const page = await openDots(h);
+    await page.evaluate(() => window.__t.add({ text: '확인해 보고 알려드릴게요.' }));
+    await waitFor(async () => ofKind(await h.events(), 'interim').length === 1, { message: 'interim 기록' });
+    assert.equal(notified(await h.events(), 'dots').length, 0);
+    assert.equal((await h.pending()).length, 0);
+
+    await page.evaluate(() => window.__t.add({ text: '확인했어요. 결제 폼 버그를 고쳤어요.' }));
+    await waitNotified(h, 'dots');
+    assert.equal((await h.pending())[0].preview, '확인했어요. 결제 폼 버그를 고쳤어요.');
+  });
+});
+
+test('dots: data-visible 없이 붙었다 떨어지는 입력 중 표시도 기다린다', async () => {
+  await withBrowser({ timings: BUSY_TIMINGS }, async (h) => {
+    const page = await openDots(h);
+    await page.evaluate(() => window.__t.indicator(true));
+    await sleep(400);
+    await page.evaluate(() => window.__t.add({ text: '첫 번째 자료를 찾았어요.' }));
+    await sleep(2500);
+    assert.equal(notified(await h.events(), 'dots').length, 0, '입력 중 표시가 있는 동안은 기다림');
+    await page.evaluate(() => { window.__t.add({ text: '모두 정리했어요. 표로 보내 드렸어요.' }); window.__t.indicator(false); });
+    await waitNotified(h, 'dots');
+    assert.equal((await h.pending())[0].preview, '모두 정리했어요. 표로 보내 드렸어요.');
+    await sleep(1500);
+    assert.equal(notified(await h.events(), 'dots').length, 1);
+  });
+});
+
+test('dots: "생각 중" 자리 행이 그 자리에서 실제 답으로 바뀌면 그 답을 한 번 알린다', async () => {
+  await withBrowser({ timings: BUSY_TIMINGS }, async (h) => {
+    const page = await openDots(h);
+    await page.evaluate(() => window.__t.thinking(true));
+    await sleep(2500);
+    assert.equal(notified(await h.events(), 'dots').length, 0, '"생각 중" 자리 행은 메시지가 아님');
+    await page.evaluate(() => window.__t.fillThinking('일정 세 개를 캘린더에 넣어 뒀어요.'));
+    await waitNotified(h, 'dots');
+    assert.equal((await h.pending())[0].preview, '일정 세 개를 캘린더에 넣어 뒀어요.');
+    await sleep(1500);
+    assert.equal(notified(await h.events(), 'dots').length, 1);
+  });
+});
+
+test('dots: 맨 아래 "생각 중" 행 위로 끼워진 메시지도 세고, 생각이 끝나면 알린다', async () => {
+  await withBrowser({ timings: BUSY_TIMINGS }, async (h) => {
+    const page = await openDots(h);
+    await page.evaluate(() => window.__t.thinking(true));
+    await sleep(800);
+    await page.evaluate(() => window.__t.addAboveThinking('표 정리를 끝냈어요. 확인해 주세요.'));
+    await sleep(2000);
+    assert.equal(notified(await h.events(), 'dots').length, 0, '"생각 중" 행이 남아 있는 동안은 기다림');
+    await page.evaluate(() => window.__t.thinking(false));
+    await waitNotified(h, 'dots');
+    assert.equal((await h.pending())[0].preview, '표 정리를 끝냈어요. 확인해 주세요.');
+  });
+});
+
+test('dots: 위쪽의 빈 예전 행이 나중에 채워지는 것은 새 메시지가 아니다', async () => {
+  await withBrowser({}, async (h) => {
+    const page = await openDots(h);
+    await page.evaluate(() => window.__t.prependEmpty('old-empty'));
+    await sleep(800);
+    await page.evaluate(() => window.__t.fillRow('old-empty', '지난주에 보낸 예전 메시지'));
+    await sleep(3000);
+    assert.equal(notified(await h.events(), 'dots').length, 0);
+    assert.equal((await h.pending()).length, 0);
+  });
+});
+
+test('dots: 접힌 "생각한 과정" 표시가 붙은 짧은 답도 메시지로 알린다', async () => {
+  await withBrowser({}, async (h) => {
+    const page = await openDots(h);
+    await page.evaluate(() => window.__t.addHtml('<details class="thinking-block"><summary>생각한 과정</summary>일정을 살펴봄</details><p>네, 알겠어요!</p>'));
+    await waitNotified(h, 'dots');
+    assert.match((await h.pending())[0].preview, /네, 알겠어요!/);
+  });
+});
+
+test('dots: 화면에 남아 버린 짐작 표시(data-visible 없는 입력 중 표시)는 3분이 지나면 더 기다리지 않고 알린다', async () => {
+  await withBrowser({ timings: BUSY_TIMINGS }, async (h) => {
+    const page = await openDots(h);
+    await page.evaluate(() => window.__t.indicator(true));
+    await sleep(400);
+    await page.evaluate(() => window.__t.add({ text: '첫 번째 자료를 찾았어요.' }));
+    await sleep(1500);
+    assert.equal(notified(await h.events(), 'dots').length, 0);
+    assert.equal((await dotsDiag(h)).typing, true, '짐작 표시가 있는 동안은 일하는 중');
+    // content.js 의 시계만 3분 넘게 앞당긴다 (확장의 격리 공간에서 실행 = content.js 와 같은 Date)
+    await h.eval(async () => {
+      const [t] = await chrome.tabs.query({ url: 'https://chatgpt.com/dots/*' });
+      await chrome.scripting.executeScript({ target: { tabId: t.id }, func: () => { const real = Date.now.bind(Date); Date.now = () => real() + 181_000; } });
+    });
+    await waitNotified(h, 'dots');
+    assert.equal((await h.pending())[0].preview, '첫 번째 자료를 찾았어요.');
   });
 });
 

@@ -147,7 +147,56 @@ window.__t = {
   prepend(n) { for (let i = 0; i < n; i++) rows.prepend(row({ text: '더 예전 메시지 ' + i })); },
   bulk(n) { const f = document.createDocumentFragment(); for (let i = 0; i < n; i++) f.append(row({ text: '한꺼번에 ' + i })); rows.append(f); },
   typing(on) { typing.setAttribute('data-visible', on ? 'true' : 'false'); },
-};`);
+  // 응답을 기다리는 동안 목록 끝에 붙는 "생각 중" 자리표시 행
+  thinking(on) {
+    const old = document.querySelector('[data-message-id="pending-reply"]');
+    if (!on) { if (old) old.remove(); return; }
+    if (old) return;
+    const a = document.createElement('article');
+    a.className = 'message-row assistant';
+    a.setAttribute('data-dot-message', 'true');
+    a.setAttribute('data-message-id', 'pending-reply');
+    a.innerHTML = '<div class="message-body"><span class="thinking-shimmer">생각 중…</span></div>';
+    rows.append(a);
+  },
+  // 위쪽에 아직 내용이 없는 예전 행이 붙었다가(가상 스크롤 등) 나중에 채워짐
+  prependEmpty(id) { const a = row({ id }); a.querySelector('.message-body').textContent = ''; rows.prepend(a); },
+  fillRow(id, text) { const b = document.querySelector('[data-message-id="' + id + '"] .message-body'); if (b) b.textContent = text; },
+  // 맨 아래 "생각 중" 자리 행은 그대로 두고 그 위에 메시지가 끼워짐
+  addAboveThinking(text) {
+    const ph = document.querySelector('[data-message-id="pending-reply"]');
+    const a = row({ text });
+    if (ph) ph.before(a); else rows.append(a);
+  },
+  // "생각 중" 자리 행이 그 자리(같은 id)에서 실제 답으로 바뀜
+  fillThinking(text) {
+    const body = document.querySelector('[data-message-id="pending-reply"] .message-body');
+    if (body) body.textContent = text;
+  },
+  // 본문에 표시 요소가 섞인 닷 메시지 (예: 접힌 "생각한 과정" + 짧은 답)
+  addHtml(html) {
+    const a = row({});
+    a.querySelector('.message-body').innerHTML = html;
+    rows.append(a);
+  },
+  // data-visible 없이 붙었다 떨어지는 입력 중 표시
+  indicator(on) {
+    const old = document.querySelector('.typing-indicator.mounted');
+    if (!on) { if (old) old.remove(); return; }
+    if (old) return;
+    const d = document.createElement('div');
+    d.className = 'typing-indicator mounted';
+    d.textContent = '•••';
+    document.querySelector('.messaging-root').append(d);
+  },
+};
+// 실제 화면처럼 메시지 소켓(ws.chatgpt.com)에 연결해 둔다
+window.__wsOpen = false;
+try {
+  const ws = new WebSocket('wss://ws.chatgpt.com/celsius/ws/user');
+  ws.addEventListener('open', () => { window.__wsOpen = true; });
+  ws.addEventListener('message', () => { window.__wsFrames = (window.__wsFrames || 0) + 1; });
+} catch (e) { window.__wsError = String(e); }`);
 
 export const duet = () => page('Duet - Claude', `
 <main><div id="msgs"><div data-testid="assistant-message">On it — 작업을 시작할게요</div></div></main>`, `

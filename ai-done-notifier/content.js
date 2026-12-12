@@ -417,20 +417,75 @@
     sessionRows().find((r) => r.key === key || r.title === key)?.titleEl.click();
   }
 
-  /* ---------- GPT Dots 메신저 ---------- */
+  /* ---------- GPT Dots 메신저 ----------
+   * 새로 붙은 닷 메시지를 세고, 닷이 아직 일하는 중인지 본다. 일하는 중이면 중간 메시지로 알리지 않는다.
+   * 일하는 중(확실): ① 메시지 소켓의 "응답 중" 신호(page-hook, 신호 하나가 10초 유효)
+   *                 ② data-visible="true" 인 입력 중·작업 중 표시 ③ 마지막 메시지 글자가 아직 늘어나는 중
+   * 일하는 중(짐작): ④ data-visible 이 없는 입력 중 표시 ⑤ 목록 끝의 "생각 중" 자리 행
+   *   → 짐작은 최대 3분만 믿는다: 화면에 남아 버린 표시가 알림을 계속 막지 않게 */
   const DOT_ROW = 'article.message-row[data-message-id]';
-  const msgr = { root: null, key: '', seen: new Set(), readyAt: 0, typing: false, typingSince: 0 };
+  const DOT_INDICATORS = '.typing-indicator, .working-indicator';
+  const DOT_PLACEHOLDER_MARK = '.typing-indicator, .working-indicator, [class*="typing"], [class*="thinking"], [class*="shimmer"], [aria-busy="true"]';
+  // 자리표시 행의 짧은 문구 (bg/policy.js 의 중간 안내 판단과 별개로, 화면의 "메시지 아님"만 가린다)
+  const DOT_THINKING = /^(?:생각(?:하는|하고|을)?\s*(?:중|있어요|있습니다|있어)|잠시만요|잠깐만요|입력\s*중|작성\s*중|thinking|working(?:\s+on\s+it)?|typing)$/i;
+  const DOT_BUSY_MS = 10_000; // "응답 중" 신호 하나가 유효한 시간 (실제 화면·브리지와 같은 10초)
+  const DOT_GROW_MS = 2500; // 마지막 메시지 글자가 늘어난 뒤 이만큼은 아직 쓰는 중
+  const DOT_GUESS_MAX = 3 * 60_000; // 화면 모양으로 짐작한 "일하는 중"을 믿는 최대 시간
+  const msgr = {
+    root: null, key: '', seen: new Set(), ph: new Set(), readyAt: 0, typing: false, typingSince: 0, beatAt: 0,
+    rooms: new Map(), hbAt: 0, socketBeats: 0, lastId: '', lastLen: 0, growAt: 0, guessSince: 0, // rooms: 방 id → "응답 중" 유효 시각
+  };
   const isDotRow = (r) => r.matches('[data-dot-message="true"], .assistant') || !r.matches('.self');
   const dotName = () => textOf(document.querySelector('[data-orbit-profile-trigger] ~ div .truncate'), 60);
-  const rowText = (r) => textOf(r.querySelector('.message-body, .message-text') || r);
-  function lastDotText() {
-    const rows = msgr.root?.querySelectorAll(DOT_ROW) || [];
-    for (let i = rows.length - 1; i >= 0; i--) if (isDotRow(rows[i])) return rowText(rows[i]);
-    return '';
+  const bodyOf = (r) => r.querySelector('.message-body, .message-text') || r;
+  // 행 종류: 'msg' 실제 메시지 / 'thinking' "생각 중" 자리 행 (움직이는 점·"생각 중…"·표시 요소 안에만 있는 짧은 글)
+  //          / 'empty' 아직 글이 없는 행 (그려지는 중이거나 첨부만 있는 메시지 — 메시지로 세지 않지만 "일하는 중"의 근거도 아님)
+  function dotRowKind(r) {
+    const body = bodyOf(r);
+    const raw = textOf(body, 200);
+    const t = raw.replace(/[\s.…·•]+$/u, '');
+    if (!t) return raw || r.querySelector(DOT_PLACEHOLDER_MARK) ? 'thinking' : 'empty';
+    if (t.length > 40) return 'msg';
+    if (DOT_THINKING.test(t)) return 'thinking';
+    // 짧은 글이 표시 요소 안에만 있으면 자리 행 (표시 요소 밖에 글이 있으면 실제 메시지: 예) 접힌 "생각한 과정" + 짧은 답)
+    const marks = body.querySelectorAll(DOT_PLACEHOLDER_MARK);
+    if (!marks.length) return 'msg';
+    let rest = body.textContent || '';
+    for (const m of marks) rest = rest.replace(m.textContent || '', '');
+    return rest.replace(/[\s.…·•]+/gu, '') ? 'msg' : 'thinking';
   }
+  const isPlaceholder = (r) => dotRowKind(r) !== 'msg';
+  function lastDotRow() {
+    const rows = (document.querySelector('.messaging-root') || msgr.root)?.querySelectorAll(DOT_ROW) || [];
+    for (let i = rows.length - 1; i >= 0; i--) if (isDotRow(rows[i]) && !isPlaceholder(rows[i])) return rows[i];
+    return null;
+  }
+  // 알림에 쓸 메시지 정보: 앞부분(preview)과, 중간 안내인지 판단할 끝부분·길이
+  function msgInfo(r) {
+    if (!r) return { title: dotName() }; // 메시지를 못 찾음 → 앞서 받은 미리보기·판단 정보를 그대로 둔다
+    const full = (bodyOf(r).innerText || bodyOf(r).textContent || '').replace(/\s+/g, ' ').trim();
+    return { preview: full.length > 140 ? `${full.slice(0, 139)}…` : full, title: dotName(), dotTail: full.slice(-160), dotLen: full.length };
+  }
+  const dotInfo = () => msgInfo(lastDotRow());
   function baseline(rows, now) {
-    msgr.seen = new Set([...rows].map((r) => r.getAttribute('data-message-id')));
+    msgr.seen = new Set();
+    msgr.ph = new Set();
+    for (const r of rows) {
+      const id = r.getAttribute('data-message-id');
+      msgr.seen.add(id);
+      if (isDotRow(r) && isPlaceholder(r)) msgr.ph.add(id);
+    }
     msgr.readyAt = now + 1500; // 처음 그려지는 동안 붙는 메시지는 새 메시지가 아님
+  }
+  // 입력 중·작업 중 표시: data-visible="true" 는 확실, data-visible 이 아예 없으면 화면에 그려져 있는지로 짐작
+  function dotIndicators(root) {
+    const out = { sure: false, guess: false };
+    for (const el of root.querySelectorAll(DOT_INDICATORS)) {
+      const v = el.getAttribute('data-visible');
+      if (v === 'true') out.sure = true;
+      else if (v === null && el.getAttribute('aria-hidden') !== 'true' && el.getClientRects().length > 0) out.guess = true;
+    }
+    return out;
   }
   function messengerCheck(now) {
     const root = document.querySelector('.messaging-root');
@@ -446,36 +501,100 @@
       msgr.key = key;
       baseline(rows, now);
     } else if (now < msgr.readyAt) { // 아직 처음 그려지는 중: 붙는 메시지는 기준에 넣는다 (시간이 지나면 바로 새 메시지로 셈)
-      for (const r of rows) msgr.seen.add(r.getAttribute('data-message-id'));
+      for (const r of rows) {
+        const id = r.getAttribute('data-message-id');
+        msgr.seen.add(id);
+        if (isDotRow(r) && isPlaceholder(r)) msgr.ph.add(id);
+        else msgr.ph.delete(id);
+      }
     } else {
+      // 이미 본 행 중 마지막 실제 행·마지막 닷 메시지의 위치 (자리 행은 빼고: 맨 아래 "생각 중" 행 위로 끼워지는 새 메시지도 세려고)
+      let anySeen = false;
       let lastSeen = -1;
-      rows.forEach((r, i) => { if (msgr.seen.has(r.getAttribute('data-message-id'))) lastSeen = i; });
-      if (lastSeen < 0 && rows.length) {
+      let lastDot = -1;
+      rows.forEach((r, i) => {
+        const id = r.getAttribute('data-message-id');
+        if (!msgr.seen.has(id)) return;
+        anySeen = true;
+        if (msgr.ph.has(id)) return;
+        lastSeen = i;
+        if (isDotRow(r)) lastDot = i;
+      });
+      if (!anySeen && rows.length) {
         baseline(rows, now); // 목록이 통째로 바뀜 (가상 스크롤 등)
       } else {
         const fresh = [];
         rows.forEach((r, i) => {
           const id = r.getAttribute('data-message-id');
-          if (msgr.seen.has(id)) return;
+          const dot = isDotRow(r);
+          if (msgr.seen.has(id)) {
+            // 끝쪽의 자리 행이 그 자리에서 실제 메시지로 바뀜 (위쪽의 빈 행이 늦게 채워진 것은 새 메시지가 아님)
+            if (msgr.ph.has(id) && !isPlaceholder(r)) { msgr.ph.delete(id); if (dot && i > lastDot) fresh.push(r); }
+            return;
+          }
           msgr.seen.add(id);
-          if (i > lastSeen && isDotRow(r)) fresh.push(r); // 위에 끼워진 예전 메시지·내 메시지는 제외
+          if (dot && isPlaceholder(r)) { msgr.ph.add(id); return; }
+          if (i > lastSeen && dot) fresh.push(r); // 위에 끼워진 예전 메시지·내 메시지는 제외
         });
         if (fresh.length > 3) log('한꺼번에 붙은 메시지 → 새 메시지로 보지 않음');
-        else for (const r of fresh) send({ type: 'pulse', newMsg: true, info: { preview: rowText(r), title: dotName() } });
+        else for (const r of fresh) send({ type: 'pulse', newMsg: true, info: msgInfo(r) });
         if (msgr.seen.size > 3000) baseline(rows, now);
       }
     }
-    const typing = Boolean(root.querySelector('.typing-indicator[data-visible="true"], .working-indicator[data-visible="true"]'));
-    if (typing !== msgr.typing) setTyping(typing, now);
+    // 닷이 아직 일하는 중인가
+    const last = lastDotRow();
+    const lastId = last?.getAttribute('data-message-id') || '';
+    const lastLen = last ? (bodyOf(last).textContent || '').length : 0;
+    if (lastId && lastId === msgr.lastId && lastLen !== msgr.lastLen) msgr.growAt = now;
+    msgr.lastId = lastId;
+    msgr.lastLen = lastLen;
+    const ind = dotIndicators(root);
+    const sure = socketBusyUntil(now) > now || ind.sure || now - msgr.growAt < DOT_GROW_MS;
+    let thinking = false;
+    for (let i = rows.length - 1; i >= 0 && i >= rows.length - 3; i--) {
+      if (isDotRow(rows[i]) && dotRowKind(rows[i]) === 'thinking') { thinking = true; break; }
+    }
+    const guess = ind.guess || thinking;
+    if (sure || !guess) msgr.guessSince = 0;
+    else if (!msgr.guessSince) msgr.guessSince = now;
+    const busy = sure || (guess && now - msgr.guessSince < DOT_GUESS_MAX);
+    if (busy !== msgr.typing) setTyping(busy, now);
+    else if (busy && now - msgr.beatAt >= 30_000) {
+      // 오래 일하는 중: 소켓 신호·글자 늘어남이 마지막으로 있던 시각을 보냄
+      // (그런 활동 없이 표시만 남아 있으면 백그라운드가 10분 뒤 멈춘 것으로 정리 — 예전과 같음)
+      msgr.beatAt = now;
+      send({ type: 'beat', at: Math.max(msgr.hbAt, msgr.growAt) });
+    }
   }
   function setTyping(on, now) {
     msgr.typing = on;
     if (on) {
       msgr.typingSince = now;
+      msgr.beatAt = now;
       send({ type: 'gen', on: true, since: now });
     } else {
-      send({ type: 'gen', on: false, since: msgr.typingSince, at: now, info: { preview: lastDotText(), title: dotName() } });
+      send({ type: 'gen', on: false, since: msgr.typingSince, at: now, info: dotInfo() });
     }
+  }
+  // page-hook: 메시지 소켓의 "응답 중" 신호 (on=false 면 그 방의 응답 끝). 방마다 따로 센다:
+  // 다른 방의 "끝" 신호가 지금 방의 응답 중을 지우면 안 되기 때문.
+  function onDotsBusy(on, room) {
+    const now = Date.now();
+    msgr.socketBeats += 1;
+    const key = room || '?';
+    msgr.rooms.delete(key); // 최근에 신호가 온 방이 뒤로 가게 (끝난 방도 0 으로 남겨 주소와 맞춰 볼 수 있게)
+    msgr.rooms.set(key, on ? now + DOT_BUSY_MS : 0);
+    if (on) msgr.hbAt = now;
+    while (msgr.rooms.size > 20) msgr.rooms.delete(msgr.rooms.keys().next().value);
+    if (A.messenger) scheduleCheck();
+  }
+  // 지금 보는 방이 주소에 드러나면 그 방의 신호만, 아니면 모든 방의 신호를 본다
+  function socketBusyUntil(now) {
+    const href = location.href;
+    for (const [k, until] of msgr.rooms) if (k !== '?' && href.includes(k)) return until;
+    let max = 0;
+    for (const until of msgr.rooms.values()) if (until > max) max = until;
+    return max > now ? max : 0;
   }
 
   /* ---------- 알림에 넣을 정보 ---------- */
@@ -510,14 +629,17 @@
   }
 
   function snapshot() {
-    const preview = A.messenger ? lastDotText() : textOf(lastMatch(A.reply));
+    const dot = A.messenger ? dotInfo() : null;
+    const preview = dot ? (dot.preview ?? '') : textOf(lastMatch(A.reply));
     // iframe(Claude Code 새 UI) 안의 문서 제목은 탭 제목이 아니므로 비워 두고 백그라운드가 탭 제목을 쓴다.
     let title = window === window.top ? (titleAlert.on ? titleAlert.base : stripMark(document.title)).trim() : '';
     if (A.suffix) title = title.replace(A.suffix, '').trim();
     if ((A.titles || []).includes(title)) title = '';
     if (A.messenger) title = dotName() || title;
     if (!title && A.rows) title = sessionRows().find((r) => r.selected)?.title || '';
-    return { preview, title: title.slice(0, 120), turn: turnKey(), needsInput: Boolean(gen.needsInput) };
+    const snap = { preview, title: title.slice(0, 120), turn: turnKey(), needsInput: Boolean(gen.needsInput) };
+    if (dot && typeof dot.dotLen === 'number') { snap.dotTail = dot.dotTail; snap.dotLen = dot.dotLen; }
+    return snap;
   }
 
   /* ---------- 탭 제목 ✅ 표시 ---------- */
@@ -609,6 +731,7 @@
     else if (d.__aidn === 'stream') send({ type: 'hook', id: clip(d.id, 24), phase: d.phase === 'end' ? 'end' : 'start' });
     else if (d.__aidn === 'duet') send({ type: 'duet', chan: clip(d.chan), root: clip(d.root), working: Boolean(d.working) });
     else if (d.__aidn === 'duet-closed') send({ type: 'duet-closed', chan: clip(d.chan) });
+    else if (d.__aidn === 'dots-busy') onDotsBusy(d.on !== false, typeof d.room === 'string' ? d.room.slice(0, 80) : '');
   }
 
   /* ---------- 작업 중 보고 (백그라운드가 메모리 절약 모드로부터 탭을 지켜 줌) ---------- */
@@ -631,6 +754,7 @@
       rowState.clear();
       if (msgr.typing) setTyping(false, Date.now());
       msgr.root = null;
+      msgr.rooms.clear();
       MODE = mode;
       A = ADAPTERS[mode];
       log('화면 전환', mode);
@@ -677,6 +801,19 @@
   }
 
   /* ---------- 진단: 구조만 (대화 내용 없음) ---------- */
+  // 진단용: 행의 클래스·속성 이름·자리표시 여부·글자 수 (메시지 내용은 담지 않음)
+  function rowShape(r) {
+    const attrs = [...r.attributes].map((a) => a.name).filter((n) => n !== 'class' && n !== 'data-message-id' && n !== 'style');
+    const kids = [...bodyOf(r).querySelectorAll('[class]')].slice(0, 6).map((k) => String(k.className).split(/\s+/)[0]).filter(Boolean);
+    return {
+      cls: String(r.className).slice(0, 80),
+      attrs: attrs.slice(0, 12),
+      dot: isDotRow(r),
+      kind: isDotRow(r) ? dotRowKind(r) : 'mine',
+      len: (bodyOf(r).textContent || '').trim().length,
+      kids,
+    };
+  }
   function diag() {
     const count = (sel) => { try { return document.querySelectorAll(sel).length; } catch { return -1; } };
     const composer = findComposer();
@@ -697,10 +834,20 @@
         dotsRoot: count('.messaging-root'),
         dotsRows: count(DOT_ROW),
         dotsTyping: count('.typing-indicator[data-visible="true"], .working-indicator[data-visible="true"]'),
+        dotsIndicators: count(DOT_INDICATORS),
         sessionLinks: count('a[href*="session_"]'),
         iframes: count('iframe'),
       },
-      messenger: A.messenger ? { ready: Boolean(msgr.root) && Date.now() >= msgr.readyAt, seen: msgr.seen.size, typing: msgr.typing } : null,
+      messenger: A.messenger ? {
+        ready: Boolean(msgr.root) && Date.now() >= msgr.readyAt,
+        seen: msgr.seen.size,
+        typing: msgr.typing,
+        guessFor: msgr.guessSince ? Date.now() - msgr.guessSince : 0,
+        socketBeats: msgr.socketBeats,
+        busyFor: Math.max(0, socketBusyUntil(Date.now()) - Date.now()),
+        roomInUrl: [...msgr.rooms.keys()].some((k) => k !== '?' && location.href.includes(k)),
+        rows: [...document.querySelectorAll(DOT_ROW)].slice(-3).map(rowShape), // 글 내용 없이 모양만
+      } : null,
       sessionRows: sessionRows().slice(0, 10).map((r) => `${r.running ? '실행 중' : '대기'}${r.selected ? ' (열림)' : ''}`),
       agent: A.agent ? (({ workingText, animated, done, needsInput, labels }) => ({ workingText, animated, done, needsInput, labels }))(agentState(true)) : null,
       queue: A.queue ? queuedPending() : null,

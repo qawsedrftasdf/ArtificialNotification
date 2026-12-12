@@ -11,7 +11,7 @@
  */
 
 export const TIMINGS = Object.freeze({
-  settle: Object.freeze({ chatgpt: 2500, gemini: 5000, claude: 2000, claudecode: 2000, dots: 4000, duet: 4000 }),
+  settle: Object.freeze({ chatgpt: 2500, gemini: 5000, claude: 2000, claudecode: 2000, dots: 8000, duet: 4000 }), // dots: 중간 안내 뒤 곧 이어지는 결과를 한 번에 묶음
   settleDefault: 2500,
   settleAgent: 8000,          // ChatGPT Work 처럼 단계를 나눠 일하는 에이전트
   pulseWindow: 12_000,        // 펄스 하나가 끝을 미루는 시간 (Gemini 재조회 간격 ~10초)

@@ -5,6 +5,7 @@
  */
 import { createRequire } from 'node:module';
 import https from 'node:https';
+import crypto from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -17,7 +18,7 @@ const { chromium } = require('playwright');
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const EXT = path.resolve(HERE, '../../ai-done-notifier');
-const HOSTS = ['chatgpt.com', 'chat.openai.com', 'gemini.google.com', 'claude.ai', 'a.claude.ai',
+const HOSTS = ['chatgpt.com', 'ws.chatgpt.com', 'chat.openai.com', 'gemini.google.com', 'claude.ai', 'a.claude.ai',
   'status.openai.com', 'status.claude.com', 'www.google.com'];
 export const fixture = (name) => JSON.parse(fs.readFileSync(path.join(HERE, 'fixtures', name), 'utf8'));
 
@@ -189,6 +190,29 @@ export async function startServer() {
     res.end();
   });
 
+  // GPT Dots 메시지 소켓 (wss://ws.chatgpt.com): 테스트는 서버 → 페이지 방향으로만 보낸다
+  const sockets = new Set();
+  server.on('upgrade', (req, socket) => {
+    const host = String(req.headers.host || '').split(':')[0];
+    const key = req.headers['sec-websocket-key'];
+    if (host !== 'ws.chatgpt.com' || !key) { socket.destroy(); return; }
+    const accept = crypto.createHash('sha1').update(`${key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`).digest('base64');
+    socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`);
+    sockets.add(socket);
+    socket.on('data', () => {}); // 페이지가 보내는 프레임은 읽지 않음
+    socket.on('close', () => sockets.delete(socket));
+    socket.on('error', () => sockets.delete(socket));
+  });
+  const wsFrame = (text) => {
+    const data = Buffer.from(text);
+    const n = data.length;
+    let head;
+    if (n < 126) head = Buffer.from([0x81, n]);
+    else if (n < 65536) head = Buffer.from([0x81, 126, n >> 8, n & 255]);
+    else { head = Buffer.alloc(10); head[0] = 0x81; head[1] = 127; head.writeBigUInt64BE(BigInt(n), 2); }
+    return Buffer.concat([head, data]);
+  };
+
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   const { port } = server.address();
 
@@ -201,6 +225,12 @@ export async function startServer() {
     duets,
     duetSnapshot,
     failNext(kind, code) { failNext[kind] = code; },
+    wsCount: () => sockets.size,
+    wsSend(obj) {
+      const frame = wsFrame(typeof obj === 'string' ? obj : JSON.stringify(obj));
+      for (const s of sockets) s.write(frame);
+      return sockets.size;
+    },
     nextStream(kind, timeout = 10_000) {
       return this.next((s) => s instanceof Stream && s.kind === kind, timeout, `${kind} 스트림`);
     },
@@ -217,6 +247,7 @@ export async function startServer() {
     },
     close() {
       for (const s of [...streams, ...duets]) { try { s.res.destroy(); } catch { /* 무시 */ } }
+      for (const s of sockets) s.destroy();
       server.closeAllConnections?.();
       return new Promise((r) => server.close(() => r()));
     },
