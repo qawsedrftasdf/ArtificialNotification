@@ -26,5 +26,6 @@ export const DEFAULTS = Object.freeze({
   status_openai: true,   // ChatGPT · Codex · Dots
   status_claude: true,   // Claude · Claude Code · Duet
   status_google: true,   // Gemini
+  statusEverySec: 60,    // 장애 확인 간격(초): 30·60·120·180·300·600 (Gemini 는 최소 60)
   debug: false,          // 서비스 워커 콘솔에 감지 로그
 });

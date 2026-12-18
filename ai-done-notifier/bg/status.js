@@ -1,9 +1,9 @@
 /* 서비스 장애 감시: 공식 상태 페이지를 주기적으로 읽어 장애가 생기거나 풀리면 알린다
- *   ChatGPT(OpenAI)·Claude 5분, Gemini 10분 (chrome.alarms 'status:<업체>')
+ *   간격은 설정 statusEverySec(30초~10분, 기본 1분). Gemini 는 파일이 커서 최소 1분 (chrome.alarms 'status:<업체>')
  *   결과는 storage.local.statusState 에 두고, 툴바 아이콘(icon.js)과 팝업이 이것을 보고 그린다.
  *   요청에는 쿠키·로그인 정보를 싣지 않는다 (credentials: 'omit').
  */
-import { VENDORS, parseVendor, diffIncidents, LEVEL_KO } from './status-parse.js';
+import { VENDORS, parseVendor, diffIncidents, LEVEL_KO, periodSec, recentCheckMs } from './status-parse.js';
 import { getSettings, serial, logEvent } from './store.js';
 
 const FETCH_TIMEOUT_MS = 20_000;
@@ -20,7 +20,8 @@ async function fetchJson(url) {
   const ac = new AbortController();
   const timer = setTimeout(() => ac.abort(), FETCH_TIMEOUT_MS);
   try {
-    const res = await fetch(url, { credentials: 'omit', cache: 'no-store', signal: ac.signal });
+    // no-cache: 늘 서버에 확인하되, 바뀌지 않았으면 304 로 작게 받는다 (자주 확인해도 큰 파일을 매번 받지 않게)
+    const res = await fetch(url, { credentials: 'omit', cache: 'no-cache', signal: ac.signal });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     return await res.json();
   } catch (e) {
@@ -40,12 +41,13 @@ export async function start() {
       await chrome.alarms.clear(name);
       continue;
     }
+    const sec = periodSec(cfg, v);
     const a = await chrome.alarms.get(name);
-    if (a && a.periodInMinutes === V.everyMin) continue;
+    if (a && Math.abs(a.periodInMinutes - sec / 60) < 0.001) continue;
     const last = state.vendors[v]?.checkedAt || 0;
     // 마지막 확인에서 한 주기가 지났으면 곧바로, 아니면 남은 시간 뒤에
-    const when = Math.max(Date.now() + 3000, last + V.everyMin * 60_000);
-    await chrome.alarms.create(name, { when, periodInMinutes: V.everyMin });
+    const when = Math.max(Date.now() + 3000, last + sec * 1000);
+    await chrome.alarms.create(name, { when, periodInMinutes: sec / 60 });
   }
 }
 
@@ -70,8 +72,8 @@ export function checkVendor(vendor, { force = false } = {}) {
     const now = Date.now();
     const state = await loadState();
     const prev = state.vendors[vendor] || { incidents: [], alerted: {} };
-    // 알람이 몰려 깨어난 경우 등: 1분 안에 확인했으면 다시 읽지 않음 (지금 확인 버튼은 예외)
-    if (!force && prev.checkedAt && now - prev.checkedAt < 60_000) return { ok: !prev.error, cached: true };
+    // 알람이 몰려 깨어난 경우 등: 주기의 절반(최대 1분) 안에 확인했으면 다시 읽지 않음 (지금 확인 버튼은 예외)
+    if (!force && prev.checkedAt && now - prev.checkedAt < recentCheckMs(periodSec(cfg, vendor))) return { ok: !prev.error, cached: true };
 
     let incidents;
     try {
@@ -162,7 +164,7 @@ export async function onNotificationClicked(nid) {
 // 설정이 바뀌면 주기를 다시 맞추고, 새로 켰으면 바로 한 번 확인
 chrome.storage.onChanged.addListener((ch, area) => {
   if (area !== 'sync') return;
-  const keys = ['statusWatch', ...Object.keys(VENDORS).map((v) => `status_${v}`)].filter((k) => ch[k]);
+  const keys = ['statusWatch', 'statusEverySec', ...Object.keys(VENDORS).map((v) => `status_${v}`)].filter((k) => ch[k]);
   if (!keys.length) return;
   start().then(() => {
     if (keys.some((k) => ch[k].newValue === true)) checkAll();

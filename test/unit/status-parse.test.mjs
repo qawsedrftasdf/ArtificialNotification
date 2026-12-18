@@ -205,3 +205,44 @@ test('diffIncidents: 구성요소 항목이 사건으로 바뀌면 복구 알림
   assert.equal(d.recovered.length, 0);
   assert.deepEqual(Object.keys(d.alerted), ['real']);
 });
+
+/* ---------- 3.1: 확인 간격 ---------- */
+import { STATUS_STEPS, snapEvery, periodSec, recentCheckMs, fmtEvery } from '../../ai-done-notifier/bg/status-parse.js';
+
+test('간격: 허용 값은 30초~10분 여섯 칸', () => {
+  assert.deepEqual(STATUS_STEPS, [30, 60, 120, 180, 300, 600]);
+});
+
+test('snapEvery: 이상한 값은 가장 가까운 허용 값으로 (같은 거리면 짧은 쪽)', () => {
+  assert.equal(snapEvery(undefined), 60);
+  assert.equal(snapEvery('abc'), 60);
+  assert.equal(snapEvery(null), 60);
+  assert.equal(snapEvery(45), 30);
+  assert.equal(snapEvery(99999), 600);
+  assert.equal(snapEvery(120), 120);
+  assert.equal(snapEvery('300'), 300);
+  assert.equal(snapEvery(0), 30);
+});
+
+test('periodSec: 슬라이더 값, 단 업체별 최소값 아래로는 안 내려감', () => {
+  assert.equal(periodSec({ statusEverySec: 30 }, 'openai'), 30);
+  assert.equal(periodSec({ statusEverySec: 30 }, 'claude'), 30);
+  assert.equal(periodSec({ statusEverySec: 30 }, 'google'), VENDORS.google.minSec);
+  assert.equal(periodSec({ statusEverySec: 600 }, 'google'), 600);
+  assert.equal(periodSec({}, 'openai'), 60);
+  for (const V of Object.values(VENDORS)) assert.ok([30, 60].includes(V.minSec));
+});
+
+test('recentCheckMs: 중복 확인 방지는 주기의 절반, 최대 1분', () => {
+  assert.equal(recentCheckMs(30), 15_000);
+  assert.equal(recentCheckMs(60), 30_000);
+  assert.equal(recentCheckMs(120), 60_000);
+  assert.equal(recentCheckMs(600), 60_000);
+});
+
+test('fmtEvery: 30초 · 1분 · 10분', () => {
+  assert.equal(fmtEvery(30), '30초');
+  assert.equal(fmtEvery(60), '1분');
+  assert.equal(fmtEvery(120), '2분');
+  assert.equal(fmtEvery(600), '10분');
+});

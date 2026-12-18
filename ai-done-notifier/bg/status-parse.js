@@ -10,18 +10,31 @@
 
 export const VENDORS = Object.freeze({
   openai: {
-    name: 'ChatGPT', brand: 'chatgpt', covers: 'ChatGPT · Codex · GPT Dots', everyMin: 5, kind: 'statuspage',
+    name: 'ChatGPT', brand: 'chatgpt', covers: 'ChatGPT · Codex · GPT Dots', minSec: 30, kind: 'statuspage',
     page: 'https://status.openai.com/', api: 'https://status.openai.com/api/v2/summary.json',
   },
   claude: {
-    name: 'Claude', brand: 'claude', covers: 'Claude · Claude Code · Claude Duet', everyMin: 5, kind: 'statuspage',
+    name: 'Claude', brand: 'claude', covers: 'Claude · Claude Code · Claude Duet', minSec: 30, kind: 'statuspage',
     page: 'https://status.claude.com/', api: 'https://status.claude.com/api/v2/summary.json',
   },
   google: {
-    name: 'Gemini', brand: 'gemini', covers: 'Gemini', everyMin: 10, kind: 'google',
+    name: 'Gemini', brand: 'gemini', covers: 'Gemini', minSec: 60, kind: 'google', // 약 267KB 라 1분보다 자주는 받지 않음
     page: 'https://www.google.com/appsstatus/dashboard/', api: 'https://www.google.com/appsstatus/dashboard/incidents.json',
   },
 });
+
+/* ---------- 확인 간격 (설정 statusEverySec, 초) ---------- */
+export const STATUS_STEPS = Object.freeze([30, 60, 120, 180, 300, 600]);
+// 이상한 값은 가장 가까운 허용 값으로 (같은 거리면 짧은 쪽), 숫자가 아니면 1분
+export function snapEvery(v) {
+  const n = typeof v === 'number' ? v : (typeof v === 'string' && v.trim() ? Number(v) : NaN);
+  if (!Number.isFinite(n)) return 60;
+  return STATUS_STEPS.reduce((best, s) => (Math.abs(s - n) < Math.abs(best - n) ? s : best));
+}
+export const periodSec = (cfg, vendor) => Math.max(snapEvery(cfg?.statusEverySec), VENDORS[vendor]?.minSec || 30);
+// 알람이 몰려 깨어난 경우 등: 이 시간 안에 확인했으면 다시 읽지 않음 (주기의 절반, 최대 1분)
+export const recentCheckMs = (sec) => Math.min(60_000, sec * 500);
+export const fmtEvery = (sec) => (sec < 60 ? `${sec}초` : `${Math.round(sec / 60)}분`);
 
 export const LEVEL_KO = Object.freeze({ major: '장애', minor: '일부 장애', maintenance: '점검 중', info: '성능 저하·안내' });
 const STAGE_KO = {

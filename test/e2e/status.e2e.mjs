@@ -198,3 +198,36 @@ test('업체 감시를 끄면 그 업체 카드와 경고 아이콘이 사라진
     assert.equal(await pop.locator('.outage').count(), 0);
   });
 });
+
+/* ---------- 3.1: 확인 간격 슬라이더 ---------- */
+const periodOf = (h, vendor) => h.eval((n) => chrome.alarms.get(n).then((a) => a?.periodInMinutes ?? null), `status:${vendor}`);
+
+test('간격 슬라이더: 기본 1분, 30초로 바꾸면 ChatGPT·Claude 는 30초, Gemini 는 최소 1분마다 확인', async () => {
+  await withBrowser({ settings: WATCH }, async (h) => {
+    await waitFor(async () => (await periodOf(h, 'openai')) === 1, { message: '기본 1분 알람' });
+    const pop = await openPopup(h);
+    await pop.click('#open-settings');
+    assert.equal(await pop.textContent('#every-out'), '1분');
+    await pop.locator('[data-key="statusEverySec"]').fill('0'); // 맨 왼쪽 칸 = 30초
+    await waitFor(async () => (await pop.textContent('#every-out')) === '30초', { message: '표시 30초' });
+    await waitFor(async () => (await h.eval(() => chrome.storage.sync.get('statusEverySec'))).statusEverySec === 30, { message: '30초 저장' });
+    await waitFor(async () => (await periodOf(h, 'openai')) === 0.5 && (await periodOf(h, 'claude')) === 0.5, { message: '30초 알람' });
+    assert.equal(await periodOf(h, 'google'), 1, 'Gemini 장애 파일은 커서 1분보다 자주 받지 않음');
+    await pop.locator('[data-key="statusEverySec"]').fill('5'); // 맨 오른쪽 칸 = 10분
+    await waitFor(async () => (await periodOf(h, 'google')) === 10, { message: '10분 알람' });
+    assert.equal(await pop.textContent('#every-out'), '10분');
+    await pop.close();
+  });
+});
+
+test('30초 간격이면 15초 지나 다시 확인한다 (예전의 1분 고정 중복 방지에 막히지 않음)', async () => {
+  await withBrowser({ settings: { ...WATCH, statusEverySec: 30 } }, async (h) => {
+    const reads = () => srv.requests.filter((r) => r.host === 'status.openai.com').length;
+    await waitFor(async () => (await h.statusState())?.vendors?.openai?.checkedAt, { message: '첫 확인' });
+    const before = reads();
+    const { checkedAt } = (await h.statusState()).vendors.openai;
+    await sleep(Math.max(0, checkedAt + 16_000 - Date.now()));
+    await h.eval(() => globalThis.aidn.status.checkAll());
+    assert.ok(reads() > before, '16초 뒤 다시 읽어야 함');
+  });
+});

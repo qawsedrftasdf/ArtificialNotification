@@ -3,7 +3,7 @@
  */
 import { DEFAULTS } from './shared/defaults.js';
 import { SITE_NAME } from './shared/sites.js';
-import { VENDORS, LEVEL_KO } from './bg/status-parse.js';
+import { VENDORS, LEVEL_KO, STATUS_STEPS, snapEvery, fmtEvery } from './bg/status-parse.js';
 
 const $ = (sel) => document.querySelector(sel);
 
@@ -33,6 +33,8 @@ const SOURCE = {
 const BRAND_LABEL = { chatgpt: 'ChatGPT · Codex · GPT Dots', claude: 'Claude · Claude Code · Duet', gemini: 'Gemini' };
 const LEVEL_ORDER = { major: 0, minor: 1, maintenance: 2, info: 3 };
 const STATUS_HOSTS = new Set(Object.values(VENDORS).map((V) => new URL(V.page).host));
+// 칸으로 고르는 슬라이더: 슬라이더 값은 칸 번호, 저장 값은 그 칸의 값
+const STEPS = { statusEverySec: STATUS_STEPS };
 
 let cfg = { ...DEFAULTS };
 
@@ -62,6 +64,7 @@ async function init() {
   for (const el of document.querySelectorAll('[data-key]')) {
     const key = el.dataset.key;
     if (el.type === 'checkbox') el.checked = Boolean(cfg[key]);
+    else if (STEPS[key]) el.value = String(Math.max(0, STEPS[key].indexOf(snapEvery(cfg[key]))));
     else el.value = cfg[key];
     el.addEventListener('change', () => save(el));
     if (el.type === 'range') el.addEventListener('input', syncUi);
@@ -74,6 +77,7 @@ async function init() {
 function save(el) {
   let value = el.value;
   if (el.type === 'checkbox') value = el.checked;
+  else if (STEPS[el.dataset.key]) value = STEPS[el.dataset.key][Number(el.value)] ?? DEFAULTS[el.dataset.key];
   else if (el.type === 'range' || el.dataset.num) value = Number(el.value);
   cfg[el.dataset.key] = value;
   chrome.storage.sync.set({ [el.dataset.key]: value });
@@ -93,6 +97,7 @@ function syncUi() {
   $('#rotate-out').textContent = `${(Number(document.querySelector('[data-key="rotateMs"]').value) / 1000).toFixed(1)}초`;
   $('#bubble-row').classList.toggle('disabled', !checked('bubble'));
   for (const el of document.querySelectorAll('.status-sub')) el.classList.toggle('disabled', !checked('statusWatch'));
+  $('#every-out').textContent = fmtEvery(STATUS_STEPS[Number(document.querySelector('[data-key="statusEverySec"]').value)] ?? 60);
 }
 
 function setStatus(text, warn = false) {
