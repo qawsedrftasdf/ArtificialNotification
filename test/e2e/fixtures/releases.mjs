@@ -72,10 +72,10 @@ export const challengePage = () => `<!DOCTYPE html><html><head><title>Just a mom
 /* ---------- 기본 시험 데이터 ---------- */
 const MARK = '&lt;img src=x onerror="window.__xss=1"&gt;'; // 글자로만 보여야 하는 마크업
 
-// ChatGPT: 12일 × 2~3개 = 30개 (첫 글에 줄바꿈·링크·소제목·목록)
-export function openaiSample({ markup = false } = {}) {
+// ChatGPT: 12일 × 2~3개 = 30개 (첫 글에 줄바꿈·링크·소제목·목록). fresh: 그 제목의 새 글을 12월 18일로 맨 위에
+export function openaiSample({ markup = false, fresh = '' } = {}) {
   let n = 0;
-  const days = [];
+  const days = fresh ? [{ date: longDate(dayOf(-1)), items: [{ title: fresh, paras: ['A brand new paragraph.'] }] }] : [];
   for (let i = 0; i < 12; i++) {
     const items = [];
     for (let k = 0; k < (i % 2 ? 2 : 3); k++) {

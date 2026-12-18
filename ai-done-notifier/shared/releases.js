@@ -5,7 +5,8 @@
 export const RELEASE_SOURCES = Object.freeze({
   openai: { name: 'ChatGPT', brand: 'chatgpt', host: 'help.openai.com', url: 'https://help.openai.com/en/articles/6825453-chatgpt-release-notes' },
   claude: { name: 'Claude', brand: 'claude', host: 'claude.com', url: 'https://claude.com/changelog' },
-  google: { name: 'Gemini', brand: 'gemini', host: 'gemini.google', url: 'https://gemini.google/release-notes/' },
+  // hl=en: 없으면 나라·브라우저 언어에 따라 한국어판(/kr/)으로 보낸다
+  google: { name: 'Gemini', brand: 'gemini', host: 'gemini.google', url: 'https://gemini.google/release-notes/?hl=en' },
 });
 
 export const MAX_ENTRIES = 20;        // 서비스마다 보여 줄 글 수
@@ -19,10 +20,10 @@ const MONTHS = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8,
 const pad = (n) => String(n).padStart(2, '0');
 const iso = (y, m, d) => (m >= 1 && m <= 12 && d >= 1 && d <= 31 ? `${y}-${pad(m)}-${pad(d)}` : '');
 
-// 'December 17, 2026' · 'Dec 17th, 2026' · '2026.12.15' → '2026-12-17', 못 읽으면 ''
+// 'December 17, 2026' · 'Dec 17th, 2026' · '2026.12.15' · '2026년 12월 17일' → '2026-12-17', 못 읽으면 ''
 export function parseDate(text) {
   const t = typeof text === 'string' ? text : '';
-  let m = t.match(/\b(\d{4})[.\-/]\s?(\d{1,2})[.\-/]\s?(\d{1,2})\b/);
+  let m = t.match(/\b(\d{4})[.\-/]\s?(\d{1,2})[.\-/]\s?(\d{1,2})\b/) || t.match(/(\d{4})\s*년\s*(\d{1,2})\s*월\s*(\d{1,2})\s*일/);
   if (m) return iso(m[1], Number(m[2]), Number(m[3]));
   m = t.match(/\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4})\b/i);
   if (m) return iso(m[3], MONTHS[m[1].toLowerCase()], Number(m[2]));

@@ -22,7 +22,11 @@
     "https://a.claude.ai/*",
     "https://status.openai.com/*",
     "https://status.claude.com/*",
-    "https://www.google.com/appsstatus/*"
+    "https://www.google.com/appsstatus/*",
+    "https://help.openai.com/*",
+    "https://claude.com/*",
+    "https://gemini.google/*",
+    "https://translate.googleapis.com/*"
   ],
   "background": {
     "service_worker": "bg/main.js",

@@ -4,6 +4,7 @@
 import { DEFAULTS } from './shared/defaults.js';
 import { SITE_NAME } from './shared/sites.js';
 import { VENDORS, LEVEL_KO, STATUS_STEPS, snapEvery, fmtEvery } from './bg/status-parse.js';
+import { el, ago, setServiceIcon } from './shared/ui.js';
 
 const $ = (sel) => document.querySelector(sel);
 
@@ -191,26 +192,6 @@ async function renderEvents() {
 }
 
 /* ---------- 아이콘 ---------- */
-function faviconUrl(pageUrl) {
-  const url = new URL(chrome.runtime.getURL('/_favicon/'));
-  url.searchParams.set('pageUrl', pageUrl);
-  url.searchParams.set('size', '32');
-  return url.toString();
-}
-
-// icons 폴더에 직접 넣은 그림(chatgpt.png 등)이 있으면 그걸, 없으면 사이트 파비콘을 쓴다.
-function setServiceIcon(img, brand, pageUrl, onFail = null) {
-  const list = brand ? ['png', 'webp', 'jpg', 'jpeg'].map((ext) => chrome.runtime.getURL(`icons/${brand}.${ext}`)) : [];
-  if (pageUrl) list.push(faviconUrl(pageUrl));
-  let i = 0;
-  img.onerror = () => {
-    i += 1;
-    if (i < list.length) img.src = list[i];
-    else onFail?.();
-  };
-  img.src = list[0];
-}
-
 // 대표 아이콘: icons/app.png 등을 넣었으면 그걸 보여 줌
 (() => {
   const img = $('#app-icon');
@@ -224,14 +205,6 @@ function setServiceIcon(img, brand, pageUrl, onFail = null) {
   img.src = list[0];
 })();
 
-function ago(t) {
-  const s = Math.max(0, Math.round((Date.now() - t) / 1000));
-  if (s < 60) return '방금';
-  if (s < 3600) return `${Math.floor(s / 60)}분 전`;
-  if (s < 86400) return `${Math.floor(s / 3600)}시간 전`;
-  return new Date(t).toLocaleDateString('ko-KR', { month: 'numeric', day: 'numeric' });
-}
-
 const BRAND_PAGE = { chatgpt: 'https://chatgpt.com/', claude: 'https://claude.ai/', gemini: 'https://gemini.google.com/app' };
 
 /* ---------- 장애 카드 ---------- */
@@ -243,13 +216,6 @@ function openStatus(url, vendor) {
   } catch { /* 업체 상태 페이지로 */ }
   chrome.tabs.create({ url: target });
   window.close();
-}
-
-function el(tag, cls, text) {
-  const e = document.createElement(tag);
-  if (cls) e.className = cls;
-  if (text != null) e.textContent = text;
-  return e;
 }
 
 function outageCard(vendor, v, inc) {
@@ -471,6 +437,22 @@ function showView(name) {
   if (name === 'settings') { renderEvents(); renderStatusLine(); } else renderOutages();
 }
 $('#open-settings').addEventListener('click', () => showView('settings'));
+// 릴리즈 노트: 이미 열린 탭이 있으면 그 탭으로, 없으면 새 탭
+$('#open-releases').addEventListener('click', async () => {
+  const url = chrome.runtime.getURL('releases.html');
+  try {
+    const tabs = await chrome.runtime.getContexts({ contextTypes: ['TAB'] });
+    const open = tabs.find((c) => c.tabId >= 0 && String(c.documentUrl || '').split(/[?#]/)[0] === url);
+    if (open) {
+      await chrome.tabs.update(open.tabId, { active: true });
+      await chrome.windows.update(open.windowId, { focused: true });
+      window.close();
+      return;
+    }
+  } catch { /* 새 탭으로 */ }
+  await chrome.tabs.create({ url });
+  window.close();
+});
 $('#back').addEventListener('click', () => showView('list'));
 
 // 열려 있는 동안 "N분 전" 갱신

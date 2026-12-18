@@ -10,7 +10,7 @@ test('출처 표와 한도', () => {
   assert.deepEqual(Object.keys(RELEASE_SOURCES), ['openai', 'claude', 'google']);
   assert.equal(RELEASE_SOURCES.openai.url, 'https://help.openai.com/en/articles/6825453-chatgpt-release-notes');
   assert.equal(RELEASE_SOURCES.claude.url, 'https://claude.com/changelog');
-  assert.equal(RELEASE_SOURCES.google.url, 'https://gemini.google/release-notes/');
+  assert.equal(RELEASE_SOURCES.google.url, 'https://gemini.google/release-notes/?hl=en'); // hl 없으면 나라·언어에 따라 한국어판이 옴
   for (const S of Object.values(RELEASE_SOURCES)) assert.equal(new URL(S.url).host, S.host);
   assert.deepEqual([MAX_ENTRIES, STALE_MS, TR_MAX, CHUNK_MAX, FETCH_TIMEOUT_MS], [20, 600_000, 600, 1800, 20_000]);
 });
@@ -22,6 +22,7 @@ test('parseDate: 세 사이트의 날짜 모양', () => {
   assert.equal(parseDate('Sept 3, 2026'), '2026-09-03');
   assert.equal(parseDate('2026.12.15'), '2026-12-15');
   assert.equal(parseDate(' 2026.1.5 '), '2026-01-05');
+  assert.equal(parseDate('2026년 12월 17일'), '2026-12-17'); // claude.com/ko/changelog (한국어 브라우저면 이쪽으로 보냄)
   assert.equal(parseDate('Release notes'), '');
   assert.equal(parseDate('2026.13.40'), '');
   assert.equal(parseDate(undefined), '');

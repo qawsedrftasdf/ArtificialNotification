@@ -125,6 +125,7 @@ select {
 .view[hidden] { display: none; }
 .top { display: flex; align-items: center; justify-content: space-between; margin: 0 0 10px; }
 .brands { display: flex; gap: 10px; }
+.top-btns { display: flex; gap: 6px; }
 .brand {
   position: relative; width: 34px; height: 34px; border-radius: 50%;
   display: grid; place-items: center; background: var(--card); border: 1px solid var(--line);

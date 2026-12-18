@@ -140,7 +140,7 @@ export async function startServer() {
     const host = String(req.headers.host || '').split(':')[0];
     const url = new URL(req.url, `https://${host}`);
     const p = url.pathname;
-    requests.push({ host, method: req.method, path: p, query: url.search, t: Date.now(), cookie: String(req.headers.cookie || '') });
+    requests.push({ host, method: req.method, path: p, query: url.search, t: Date.now(), cookie: String(req.headers.cookie || ''), lang: String(req.headers['accept-language'] || '') });
 
     // 릴리즈 노트 원문
     const relKey = req.method === 'GET' && RELEASE_PATHS[host + p];
@@ -295,12 +295,13 @@ export async function startServer() {
 }
 
 /* ---------- 브라우저 ---------- */
-// profile: 크롬을 껐다 켜도 남는 프로필 폴더 (비우면 매번 새 프로필)
-export async function launch(srv, { settings = {}, timings = FAST, profile = '' } = {}) {
+// profile: 크롬을 껐다 켜도 남는 프로필 폴더 (비우면 매번 새 프로필) · locale: 브라우저 언어 (예: 'ko-KR')
+export async function launch(srv, { settings = {}, timings = FAST, profile = '', locale = '' } = {}) {
   const rules = HOSTS.map((h) => `MAP ${h} 127.0.0.1:${srv.port}`).join(', ');
   const context = await chromium.launchPersistentContext(profile, {
     channel: 'chromium',
     headless: true,
+    ...(locale ? { locale } : {}),
     ignoreHTTPSErrors: true,
     args: [
       `--disable-extensions-except=${EXT}`, `--load-extension=${EXT}`,
