@@ -1,4 +1,4 @@
-/* e2e 테스트 장치: 가짜 HTTPS 사이트(chatgpt.com·gemini.google.com·claude.ai·상태 페이지) + 확장을 실은 Chromium
+/* e2e 테스트 장치: 가짜 HTTPS 사이트(chatgpt.com·gemini.google.com·claude.ai·상태 페이지·릴리즈 노트·구글 번역) + 확장을 실은 Chromium
  *
  * --host-resolver-rules 로 실제 주소를 이 서버로 돌리므로, 확장은 실제 사이트에서처럼 동작한다.
  * 스트림(답변) 요청은 테스트가 끝낼 때까지 열려 있다: const s = await srv.nextStream('chatgpt'); s.write('…'); s.end();
@@ -12,6 +12,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { pageFor } from './fixtures/pages.mjs';
+import { SAMPLES } from './fixtures/releases.mjs';
 
 const require = createRequire(import.meta.url);
 const { chromium } = require('playwright');
@@ -19,7 +20,21 @@ const { chromium } = require('playwright');
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const EXT = path.resolve(HERE, '../../ai-done-notifier');
 const HOSTS = ['chatgpt.com', 'ws.chatgpt.com', 'chat.openai.com', 'gemini.google.com', 'claude.ai', 'a.claude.ai',
-  'status.openai.com', 'status.claude.com', 'www.google.com'];
+  'status.openai.com', 'status.claude.com', 'www.google.com',
+  'help.openai.com', 'claude.com', 'gemini.google', 'translate.googleapis.com'];
+// 릴리즈 노트 원문 주소 → 업체
+export const RELEASE_PATHS = {
+  'help.openai.com/en/articles/6825453-chatgpt-release-notes': 'openai', 'claude.com/changelog': 'claude', 'gemini.google/release-notes/': 'google',
+};
+// 가짜 구글 번역: 줄마다 앞에 '[ko] ' 를 붙여 gtx 응답 모양으로
+export function fakeGtx(q) {
+  const lines = q.split('\n');
+  const segs = lines.map((l, i) => {
+    const nl = i < lines.length - 1 ? '\n' : '';
+    return [l.trim() ? `[ko] ${l}${nl}` : nl, `${l}${nl}`, null, null, 3];
+  });
+  return [segs, null, 'en'];
+}
 export const fixture = (name) => JSON.parse(fs.readFileSync(path.join(HERE, 'fixtures', name), 'utf8'));
 
 // 테스트용 짧은 대기 시간 (storage.session.__timings)
@@ -92,6 +107,9 @@ export async function startServer() {
   const failNext = {}; // kind → 상태 코드
   const duetSnapshot = {}; // chan → [[working, root], …] 연결되자마자 보낼 활동
   const codexTasks = { items: [] }; // Codex 작업 목록 (테스트가 바꿈)
+  // 릴리즈 노트: 업체 → HTML 문자열, 또는 { __code, html } (오류), 또는 (req) => 둘 중 하나
+  const releases = { openai: SAMPLES.openai(), claude: SAMPLES.claude(), google: SAMPLES.google() };
+  const tr = { fail: null }; // (q) => 상태 코드(실패) | 0
   const status = {
     openai: fixture('openai-ok.json'),
     claude: fixture('claude-ok.json'),
@@ -122,7 +140,27 @@ export async function startServer() {
     const host = String(req.headers.host || '').split(':')[0];
     const url = new URL(req.url, `https://${host}`);
     const p = url.pathname;
-    requests.push({ host, method: req.method, path: p, query: url.search, t: Date.now() });
+    requests.push({ host, method: req.method, path: p, query: url.search, t: Date.now(), cookie: String(req.headers.cookie || '') });
+
+    // 릴리즈 노트 원문
+    const relKey = req.method === 'GET' && RELEASE_PATHS[host + p];
+    if (relKey) {
+      let body = releases[relKey];
+      if (typeof body === 'function') body = body(req);
+      const code = body && typeof body === 'object' ? body.__code : 200;
+      res.writeHead(code, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
+      res.end(typeof body === 'string' ? body : (body?.html || 'error'));
+      return;
+    }
+    // 구글 번역 (gtx)
+    if (host === 'translate.googleapis.com' && p === '/translate_a/single') {
+      const q = url.searchParams.get('q') || '';
+      const code = tr.fail ? tr.fail(q) : 0;
+      if (code) { res.writeHead(code, { 'content-type': 'text/plain' }); res.end('error'); return; }
+      res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'access-control-allow-origin': '*' });
+      res.end(JSON.stringify(fakeGtx(q)));
+      return;
+    }
 
     // 상태 페이지
     const statusKey = (host === 'status.openai.com' && p === '/api/v2/summary.json' && 'openai')
@@ -219,6 +257,8 @@ export async function startServer() {
   return {
     port,
     status,
+    releases,
+    tr,
     codexTasks,
     requests,
     streams,
