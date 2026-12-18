@@ -18,7 +18,7 @@ export const VENDORS = Object.freeze({
     page: 'https://status.claude.com/', api: 'https://status.claude.com/api/v2/summary.json',
   },
   google: {
-    name: 'Gemini', brand: 'gemini', covers: 'Gemini', minSec: 60, kind: 'google', // 약 267KB 라 1분보다 자주는 받지 않음
+    name: 'Gemini', brand: 'gemini', covers: 'Gemini', minSec: 30, kind: 'google', // 압축 약 36KB, Last-Modified 로 304 (2026-12-18 확인)
     page: 'https://www.google.com/appsstatus/dashboard/', api: 'https://www.google.com/appsstatus/dashboard/incidents.json',
   },
 });

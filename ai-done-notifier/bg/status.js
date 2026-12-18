@@ -1,5 +1,5 @@
 /* 서비스 장애 감시: 공식 상태 페이지를 주기적으로 읽어 장애가 생기거나 풀리면 알린다
- *   간격은 설정 statusEverySec(30초~10분, 기본 1분). Gemini 는 파일이 커서 최소 1분 (chrome.alarms 'status:<업체>')
+ *   간격은 설정 statusEverySec(30초~10분, 기본 1분) (chrome.alarms 'status:<업체>')
  *   결과는 storage.local.statusState 에 두고, 툴바 아이콘(icon.js)과 팝업이 이것을 보고 그린다.
  *   요청에는 쿠키·로그인 정보를 싣지 않는다 (credentials: 'omit').
  */

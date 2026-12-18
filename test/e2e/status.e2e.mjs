@@ -202,7 +202,7 @@ test('업체 감시를 끄면 그 업체 카드와 경고 아이콘이 사라진
 /* ---------- 3.1: 확인 간격 슬라이더 ---------- */
 const periodOf = (h, vendor) => h.eval((n) => chrome.alarms.get(n).then((a) => a?.periodInMinutes ?? null), `status:${vendor}`);
 
-test('간격 슬라이더: 기본 1분, 30초로 바꾸면 ChatGPT·Claude 는 30초, Gemini 는 최소 1분마다 확인', async () => {
+test('간격 슬라이더: 기본 1분, 30초로 바꾸면 세 서비스 모두 30초마다 확인', async () => {
   await withBrowser({ settings: WATCH }, async (h) => {
     await waitFor(async () => (await periodOf(h, 'openai')) === 1, { message: '기본 1분 알람' });
     const pop = await openPopup(h);
@@ -212,7 +212,8 @@ test('간격 슬라이더: 기본 1분, 30초로 바꾸면 ChatGPT·Claude 는 3
     await waitFor(async () => (await pop.textContent('#every-out')) === '30초', { message: '표시 30초' });
     await waitFor(async () => (await h.eval(() => chrome.storage.sync.get('statusEverySec'))).statusEverySec === 30, { message: '30초 저장' });
     await waitFor(async () => (await periodOf(h, 'openai')) === 0.5 && (await periodOf(h, 'claude')) === 0.5, { message: '30초 알람' });
-    assert.equal(await periodOf(h, 'google'), 1, 'Gemini 장애 파일은 커서 1분보다 자주 받지 않음');
+    // Gemini 장애 파일은 압축하면 약 36KB 라 30초도 허용 (2026-12-18 확인)
+    await waitFor(async () => (await periodOf(h, 'google')) === 0.5, { message: 'Gemini 30초 알람' });
     await pop.locator('[data-key="statusEverySec"]').fill('5'); // 맨 오른쪽 칸 = 10분
     await waitFor(async () => (await periodOf(h, 'google')) === 10, { message: '10분 알람' });
     assert.equal(await pop.textContent('#every-out'), '10분');
