@@ -2,8 +2,8 @@
   "manifest_version": 3,
   "name": "AI 답변 완료 알림",
   "short_name": "답변 완료 알림",
-  "version": "3.0.1",
-  "description": "ChatGPT·Codex·GPT Dots·Gemini·Claude·Claude Code·Claude Duet이 답변·작업을 끝내면 알려 주고, 서비스 장애도 상태 페이지에서 확인해 알려 줍니다.",
+  "version": "3.1.0",
+  "description": "ChatGPT·Codex·GPT Dots·Gemini·Claude·Claude Code·Claude Duet이 답변·작업을 끝내면 알려 주고, 서비스 장애 알림과 한국어로 옮긴 릴리즈 노트도 제공합니다.",
   "minimum_chrome_version": "116",
   "permissions": [
     "notifications",

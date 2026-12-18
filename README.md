@@ -1,7 +1,8 @@
 # AI 답변 완료 알림 (Chrome 확장)
 
 ChatGPT · Codex · GPT Dots · Gemini · Claude(Claude Code 웹 · Claude Duet 포함)에 일을 맡겨 두고 다른 곳에 가 있으면,
-답변·작업이 끝났을 때 알려 주는 크롬 확장 프로그램입니다. ChatGPT · Claude · Gemini 서비스 장애도 알려 줍니다.
+답변·작업이 끝났을 때 알려 주는 크롬 확장 프로그램입니다. ChatGPT · Claude · Gemini 서비스 장애도 알려 주고,
+세 서비스의 릴리즈 노트를 한국어로 모아 보여 줍니다.
 
 - Manifest V3 · 크롬 계열 116 이상 (크롬 · 엣지 · 웨일)
 - 사용자용 설명서: [`ai-done-notifier/설명서.txt`](ai-done-notifier/설명서.txt) (팝업 › 설정 › **설명서** 버튼으로도 열림)
@@ -17,7 +18,8 @@ ChatGPT · Codex · GPT Dots · Gemini · Claude(Claude Code 웹 · Claude Duet 
 | Codex 웹 클라우드 작업 | ✅ 작업 완료 / ⚠️ 작업 실패 |
 | GPT Dots (`chatgpt.com/dots`) 일을 마친 답 ("생각 중"·진행 안내는 빼고) | 💬 GPT Dots 새 메시지 |
 | Claude Duet (`claude.ai/duet`) 작업 끝 | ✅ Claude Duet 작업 완료 (스레드마다) |
-| 서비스 장애 (공식 상태 페이지) | ⚠️ 데스크톱 알림 · 툴바 아이콘 빨간 ⚠ · 목록 맨 위 빨간 카드 (마우스를 올리면 자세히, 누르면 상태 페이지) · ✅ 복구됨 |
+| 서비스 장애 (공식 상태 페이지, 확인 간격 30초~10분 · 기본 1분) | ⚠️ 데스크톱 알림 · 툴바 아이콘 빨간 ⚠ · 목록 맨 위 빨간 카드 (마우스를 올리면 자세히, 누르면 상태 페이지) · ✅ 복구됨 |
+| ChatGPT · Claude · Gemini 릴리즈 노트 | 팝업 [📋 릴리즈] → 새 탭. 서비스마다 최근 20개를 영어 원문에서 구글 번역으로 한국어로 (원문 보기·새로고침) |
 
 보고 있는 탭에서 끝난 답변은 알리지 않습니다(설정으로 바꿀 수 있음). 작업 중인 탭과 Dots·Duet 탭은 크롬 메모리 절약 모드가 끄지 못하게 지킵니다.
 
@@ -38,6 +40,7 @@ ai-done-notifier/
   content.js        각 사이트 화면 감시 (사이트별 어댑터, Dots 새 메시지 · 일하는 중 판단)
   page-hook.js      페이지(MAIN world) 안: Gemini 답변 요청, Duet 활동 스트림, Codex 작업 목록, Dots "응답 중" 신호
   popup.*           알림 목록 · 장애 카드 · 설정
+  releases.*        릴리즈 노트 페이지: 원문 받기(10분 저장본) → 해석 → gtx 번역(동시 3개, 캐시) → 그리기
   bubble.*          툴바 아이콘 아래 말풍선
   offscreen.*       알림음 재생
   sounds.js         소리 목록 · 재생
@@ -52,7 +55,9 @@ ai-done-notifier/
     status.js       상태 페이지 확인 주기 · 장애/복구 알림
     status-parse.js 상태 페이지 응답 해석 (순수 함수)
     store.js        storage 래퍼 · 직렬 실행 · 기록
-  shared/           defaults.js (기본 설정), sites.js (주소 규칙)
+  shared/           defaults.js (기본 설정), sites.js (주소 규칙), ui.js (팝업·릴리즈 노트 화면 도우미)
+    releases.js       릴리즈 노트 출처 · 날짜 · 번역 조각 나누기/잇기 · gtx 응답 · 캐시 · 안전한 주소 (순수 함수)
+    releases-parse.js 원문 웹페이지(Document) → 글 목록 (업체별, 확장 페이지 창에서만)
 test/
   unit/             순수 모듈 단위 테스트 (node:test)
   e2e/              실제 Chromium 에 확장을 올린 종단 테스트 (Playwright)
@@ -84,15 +89,33 @@ docs/superpowers/   v3 설계서 · 구현 계획
 
 ## 서비스 장애 감시
 
-| 서비스 | 출처 | 주기 | 대상 |
-|---|---|---|---|
-| ChatGPT | `status.openai.com/api/v2/summary.json` | 5분 | ChatGPT · Codex · Dots 관련 구성요소와 글 (API 만의 장애는 제외) |
-| Claude | `status.claude.com/api/v2/summary.json` | 5분 | claude.ai · Claude Code · Duet 관련 구성요소와 글 (API·콘솔만의 장애는 제외) |
-| Gemini | `www.google.com/appsstatus/dashboard/incidents.json` | 10분 | 진행 중인 Gemini 사건 |
+| 서비스 | 출처 | 대상 |
+|---|---|---|
+| ChatGPT | `status.openai.com/api/v2/summary.json` | ChatGPT · Codex · Dots 관련 구성요소와 글 (API 만의 장애는 제외) |
+| Claude | `status.claude.com/api/v2/summary.json` | claude.ai · Claude Code · Duet 관련 구성요소와 글 (API·콘솔만의 장애는 제외) |
+| Gemini | `www.google.com/appsstatus/dashboard/incidents.json` | 진행 중인 Gemini 사건 |
+
+- 확인 간격은 설정 `statusEverySec` (슬라이더 30·60·120·180·300·600초, 기본 60초, 이상한 값은 가장 가까운 칸으로).
+  `chrome.alarms` 최소 주기 30초(크롬 120+)에 맞춤. 요청은 `cache: 'no-cache'` 로 조건부 재검증(Gemini 는 `Last-Modified` → 304)
 
 - 장애·일부 장애는 데스크톱 알림 + 아이콘 ⚠ + 빨간 카드, 성능 저하·안내·점검은 노란 카드만
 - 같은 사건은 한 번만(더 커지면 한 번 더), 처음 봤을 때 이미 "복구 확인 중"이면 카드만, 못 읽으면 이전 상태 유지(거짓 복구 없음)
 - 요청은 쿠키 없이(`credentials: 'omit'`), 열 수 있는 주소는 세 상태 페이지 호스트로 제한
+
+## 릴리즈 노트
+
+| 서비스 | 원문 | 페이지에서 글을 꺼내는 기준 (2026-12-18 실제 페이지) |
+|---|---|---|
+| ChatGPT | `help.openai.com/en/articles/6825453-chatgpt-release-notes` | `.article-content` 안 `h1` 날짜 · `h2` 제목 · 문단 · `h3` 소제목 · 목록 |
+| Claude | `claude.com/changelog` | `article[data-post]`: 날짜 · `h2 > a` 제목·글 주소 · 요약 문단 · 꼬리표 |
+| Gemini | `gemini.google/release-notes/?hl=en` | `main` 안 `h2` 날짜(`2026.12.15`) · `h3` 제목 · What/Why 목록 (2023년 모양도) |
+
+- 확장 페이지(`releases.html`)에서 `fetch` → `DOMParser` → 글자만 꺼냄. 남의 HTML 은 화면에 넣지 않고(`textContent`), 링크는 그 업체의 https 주소만
+- 한국어 브라우저면 한국어판(늦게 갱신)으로 보내는 사이트가 있어 `Accept-Language: en-US` 와 `?hl=en` 으로 영어판을 받음
+- Cloudflare 확인 페이지면 `credentials: 'include'` 로 한 번 더(그 사이트에서 통과한 쿠키), 그래도 막히면 안내 + 원문 열기
+- 글이 0개로 해석되거나 받기에 실패하면 저장본을 지우지 않고 안내
+- 번역: 글마다 `[제목, …문단]` 을 줄로 이어 `translate.googleapis.com/translate_a/single?client=gtx`(비공식)로, 1800자 이하 조각, 동시 3개.
+  결과 줄 수가 원문과 다르면 어긋나게 짝짓지 않고 한 문단으로. 캐시 `storage.local.relTr`(최대 600개), 실패한 글만 다음에 다시
 
 ## 테스트
 
@@ -104,8 +127,9 @@ npm run test:e2e                 # 종단 테스트 (실제 Chromium, 헤드리�
 ```
 
 - Node 22 이상, `openssl`(테스트용 자체 서명 인증서 생성) 필요
-- e2e 는 `--host-resolver-rules` 로 chatgpt.com · gemini.google.com · claude.ai · 상태 페이지들을 로컬 가짜 서버(127.0.0.1)로 보내고,
-  실제 사이트 구조를 흉내 낸 페이지(`test/e2e/fixtures/pages.mjs`)와 상태 페이지 응답 형식의 JSON(`test/e2e/fixtures/*.json`)으로 확인합니다.
+- e2e 는 `--host-resolver-rules` 로 chatgpt.com · gemini.google.com · claude.ai · 상태 페이지 · 릴리즈 노트 · 구글 번역을 로컬 가짜 서버(127.0.0.1)로 보내고,
+  실제 사이트 구조를 흉내 낸 페이지(`test/e2e/fixtures/pages.mjs`), 상태 페이지 응답 형식의 JSON(`test/e2e/fixtures/*.json`),
+  실제 릴리즈 노트 페이지의 마크업 뼈대에 지어낸 글을 넣은 페이지(`test/e2e/fixtures/releases.mjs`), 줄마다 `[ko] ` 를 붙이는 가짜 번역으로 확인합니다.
   **실제 로그인한 사이트에서 돌린 테스트가 아니므로**, 사이트가 화면·요청 구조를 바꾸면 테스트가 통과해도 감지가 빠질 수 있습니다.
 - 테스트 때만 `storage.session` 의 `__timings` 로 대기 시간을 줄입니다.
 
@@ -113,14 +137,22 @@ npm run test:e2e                 # 종단 테스트 (실제 Chromium, 헤드리�
 
 ## 개인정보
 
-- 대화·답변을 밖으로 보내지 않습니다. 밖으로 나가는 요청은 장애 감시를 켰을 때 공개 상태 페이지 세 곳을 읽는 것뿐입니다.
+- 대화·답변을 밖으로 보내지 않습니다. 밖으로 나가는 요청은 장애 감시를 켰을 때 공개 상태 페이지 세 곳을 읽는 것과,
+  릴리즈 노트 탭을 열었을 때 공개 릴리즈 노트 세 곳을 읽고 그 글을 구글 번역(`translate.googleapis.com`)에 보내는 것뿐입니다.
+  릴리즈 노트는 쿠키 없이 받고, 원문 사이트가 Cloudflare 확인 페이지를 줄 때만 그 사이트 쿠키를 실어 한 번 더 받습니다.
 - 답변·메시지 앞부분은 알림 미리보기를 만들 때 탭 안에서 읽어 알림과 목록에만 씁니다(설정 "알림에 답변 앞부분 보여주기"를 끄면 표시하지 않음).
 - 네트워크 감지는 주소·시간·결과 상태만 보고(요청·응답 본문은 읽지 않음), Duet 은 채널·스레드 id 와 작업 중 여부만, Codex 는 작업 id·이름·상태만 읽습니다.
 - Dots 는 페이지의 chatgpt.com 소켓 프레임 중 `calpico-is-responding-heartbeat` 이름이 든 것만 열어 켜짐·꺼짐과 방 id 를 읽고(방 id 는 탭 밖으로 보내지 않음),
   진행 안내인지 판단하려고 마지막 메시지 끝 160자를 확장 안에서만 씁니다.
-- 알림 목록은 `storage.session`(브라우저를 닫으면 지워짐)에, 설정은 `storage.sync` 에, 장애 상태는 `storage.local` 에 둡니다.
+- 알림 목록은 `storage.session`(브라우저를 닫으면 지워짐)에, 설정은 `storage.sync` 에, 장애 상태·릴리즈 노트 저장본·번역 캐시는 `storage.local` 에 둡니다.
 
 ## 변경 기록
+
+### 3.1.0
+- 릴리즈 노트 보기: 팝업 [📋 릴리즈] → 새 탭에서 ChatGPT · Claude · Gemini 최신 릴리즈 노트(각 20개)를 영어 원문 + 구글 번역(gtx)으로.
+  10분 저장본 · 새로고침 · 영어 원문 보기 · 새 글만 번역 · 받기 실패/사람 확인/구조 변경 안내(저장본 유지) · 번역 실패한 글만 영어
+- 서비스 장애 확인 간격 슬라이더: 30초 · 1분 · 2분 · 3분 · 5분 · 10분, 기본 1분 (예전 ChatGPT·Claude 5분, Gemini 10분 고정)
+- 새 host 권한: `help.openai.com` · `claude.com` · `gemini.google` · `translate.googleapis.com`
 
 ### 3.0.1
 - GPT Dots: "생각 중…" 표시와 진행 안내("~해 볼게요", "~하는 중", "I'll check …")에는 알리지 않고 일을 마친 마지막 답만 알림.

@@ -127,8 +127,21 @@
   - 팝업 버튼
   - 슬라이더 → 알람 주기
 
-## 7. 구현하면서 정할 것
+## 7. 구현하면서 정할 것 → 정한 것 (2026-12-18)
 
-- 업체별 파서의 정확한 선택자 (실제 HTML 을 받아 고정본으로 만든 뒤)
-- Gemini `minSec` (incidents.json 응답 헤더 확인)
-- 화면 세부 모양
+- 업체별 파서의 선택자: 2026-12-18 에 받은 실제 페이지 기준.
+  - ChatGPT: `.article-content` 안 `h1` 날짜 · `h2` 제목 · `p`(`<br>` 은 줄바꿈) · `h3` 소제목 · `ul/ol > li`
+  - Claude: `article[data-post]` 마다 `[class*=postDate]` 날짜 · `h2 > a[href]` 제목·글 주소 · `[class*=summary]` 문단 · `[class*=tags] a` 꼬리표
+  - Gemini: `main` 안 `h2` 날짜(`2026.12.15`) · `h3` 제목 · `li`/`p` (2023년의 본문 안 `h3`·`ul` 모양도)
+  - 시험 고정본은 실제 페이지를 줄여 옮기지 않고, 같은 마크업 뼈대에 지어낸 글을 넣어 만들었다 (남의 글을 공개 저장소에 싣지 않으려고).
+    실제 세 페이지로 한 번 돌려 각 20개, 빈 본문 0개를 확인했다.
+  - 소제목도 본문 조각으로 둔다: `blocks` 의 `t` 는 `p | li | h`.
+- 언어: 한국어 브라우저면 claude.com 은 `/ko/changelog`, gemini.google 은 한국어판을 준다 (Accept-Language · `hl`).
+  사용자 요구(한국어판은 늦음)에 맞춰 모든 원문 요청에 `Accept-Language: en-US,en;q=0.9` 를 싣고 Gemini 주소는 `?hl=en` 으로 받는다.
+  그래도 한국어판이 오면 번역하지 않고 그대로 보여 준다 (`parseDate` 는 `2026년 12월 17일` 도 읽음).
+- Gemini `minSec`: 30초. `incidents.json` 은 압축 약 36KB, ETag 없음, `Last-Modified` 가 있어 `If-Modified-Since` 면 304(0바이트).
+  다만 `Last-Modified` 가 약 1분마다 바뀌어 30초 간격이면 절반쯤만 304 다 (최악 시간당 약 4MB).
+- 화면: 탭 3개(서비스 아이콘) · 상태 줄(호스트 · N분 전 확인 · 번역 중 n/N) · 노란 안내 · 날짜 구분선 · 글 카드(제목 · 원문 ↗ · 문단·목록 · 꼬리표).
+  Claude 꼬리표는 단계 이름만 옮긴다(Generally available → 정식 출시, Beta → 베타 …), 제품·분야 이름은 그대로.
+  한 페이지 안에서 받기·번역에 실패한 것은 1분 동안 저절로 다시 묻지 않는다 ([새로고침]·다시 열기는 바로).
+- 팝업 버튼은 `chrome.runtime.getContexts` 로 열린 릴리즈 노트 탭을 찾는다 ("tabs" 권한 없이).
